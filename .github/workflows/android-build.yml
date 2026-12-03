@@ -1,0 +1,144 @@
+name: Android CI - WaveFM
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Test & Lint WaveFM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Eclipse Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses & install required SDK components
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug signing keystore for CI
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Print Gradle & JVM versions
+        run: ./gradlew --version
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --stacktrace
+
+      - name: Assemble Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Check release signing availability
+        id: release_check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "can_sign_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_sign_release=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not configured; skipping assembleRelease."
+          fi
+
+      - name: Assemble Minified Release APK
+        if: steps.release_check.outputs.can_sign_release == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks" ./gradlew assembleRelease --stacktrace
+
+      - name: Clean up temporary release keystore
+        if: always() && steps.release_check.outputs.can_sign_release == 'true'
+        run: rm -f my-upload-key.jks
+
+      - name: Locate generated APK paths dynamically
+        id: find_apks
+        run: |
+          echo "Debug APKs:"
+          find . -path "*/build/outputs/apk/debug/*.apk" -print
+          echo "Release APKs:"
+          find . -path "*/build/outputs/apk/release/*.apk" -print
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: wavefm-debug-apk
+          path: "**/build/outputs/apk/debug/*.apk"
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Release APK & R8 Mapping
+        if: steps.release_check.outputs.can_sign_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wavefm-release-apk-and-mapping
+          path: |
+            **/build/outputs/apk/release/*.apk
+            **/build/outputs/mapping/release/mapping.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Unit Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wavefm-test-and-lint-reports
+          path: |
+            **/build/reports/tests/**
+            **/build/reports/lint-results*.html
+            **/build/reports/lint-results*.xml
+          retention-days: 14
+          if-no-files-found: ignore

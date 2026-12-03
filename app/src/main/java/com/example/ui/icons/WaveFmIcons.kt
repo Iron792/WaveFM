@@ -1,0 +1,295 @@
+package com.example.ui.icons
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/**
+ * Lightweight custom ImageVector icons used in place of material-icons-extended
+ * to keep the WaveFM APK size minimal.
+ */
+object WaveFmIcons {
+
+    val Pause: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Pause",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 5f)
+                horizontalLineTo(10f)
+                verticalLineTo(19f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(14f, 5f)
+                horizontalLineTo(18f)
+                verticalLineTo(19f)
+                horizontalLineTo(14f)
+                close()
+            }
+        }.build()
+    }
+
+    val SkipPrevious: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "SkipPrevious",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 6f)
+                horizontalLineTo(8f)
+                verticalLineTo(18f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(9.5f, 12f)
+                lineTo(18f, 18f)
+                verticalLineTo(6f)
+                close()
+            }
+        }.build()
+    }
+
+    val SkipNext: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "SkipNext",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 18f)
+                lineTo(14.5f, 12f)
+                lineTo(6f, 6f)
+                close()
+                moveTo(16f, 6f)
+                horizontalLineTo(18f)
+                verticalLineTo(18f)
+                horizontalLineTo(16f)
+                close()
+            }
+        }.build()
+    }
+
+    val Headphones: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Headphones",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3f, 14f)
+                verticalLineTo(12f)
+                arcToRelative(9f, 9f, 0f, false, true, 18f, 0f)
+                verticalLineTo(14f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 14f)
+                horizontalLineTo(6f)
+                arcToRelative(2f, 2f, 0f, false, true, 2f, 2f)
+                verticalLineTo(19f)
+                arcToRelative(2f, 2f, 0f, false, true, -2f, 2f)
+                horizontalLineTo(5f)
+                arcToRelative(2f, 2f, 0f, false, true, -2f, -2f)
+                close()
+                moveTo(18f, 14f)
+                horizontalLineTo(21f)
+                verticalLineTo(19f)
+                arcToRelative(2f, 2f, 0f, false, true, -2f, 2f)
+                horizontalLineTo(18f)
+                arcToRelative(2f, 2f, 0f, false, true, -2f, -2f)
+                verticalLineTo(16f)
+                arcToRelative(2f, 2f, 0f, false, true, 2f, -2f)
+                close()
+            }
+        }.build()
+    }
+
+    val StreamWaves: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "StreamWaves",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(4.93f, 19.07f)
+                arcToRelative(10f, 10f, 0f, false, true, 0f, -14.14f)
+                moveTo(19.07f, 4.93f)
+                arcToRelative(10f, 10f, 0f, false, true, 0f, 14.14f)
+                moveTo(7.76f, 16.24f)
+                arcToRelative(6f, 6f, 0f, false, true, 0f, -8.48f)
+                moveTo(16.24f, 7.76f)
+                arcToRelative(6f, 6f, 0f, false, true, 0f, 8.48f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 10f)
+                arcToRelative(2f, 2f, 0f, true, false, 0f, 4f)
+                arcToRelative(2f, 2f, 0f, true, false, 0f, -4f)
+                close()
+            }
+        }.build()
+    }
+
+    val RadioAntenna: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "RadioAntenna",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 10f)
+                verticalLineTo(21f)
+                moveTo(8f, 21f)
+                horizontalLineTo(16f)
+                moveTo(6.34f, 4.34f)
+                arcToRelative(8f, 8f, 0f, false, false, 0f, 11.32f)
+                moveTo(17.66f, 4.34f)
+                arcToRelative(8f, 8f, 0f, false, true, 0f, 11.32f)
+                moveTo(9.17f, 7.17f)
+                arcToRelative(4f, 4f, 0f, false, false, 0f, 5.66f)
+                moveTo(14.83f, 7.17f)
+                arcToRelative(4f, 4f, 0f, false, true, 0f, 5.66f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 8.5f)
+                arcToRelative(1.5f, 1.5f, 0f, true, false, 0f, 3f)
+                arcToRelative(1.5f, 1.5f, 0f, true, false, 0f, -3f)
+                close()
+            }
+        }.build()
+    }
+
+    val TuneSliders: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TuneSliders",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(4f, 7f)
+                horizontalLineTo(10f)
+                moveTo(14f, 7f)
+                horizontalLineTo(20f)
+                moveTo(12f, 5f)
+                verticalLineTo(9f)
+                moveTo(4f, 17f)
+                horizontalLineTo(14f)
+                moveTo(18f, 17f)
+                horizontalLineTo(20f)
+                moveTo(16f, 15f)
+                verticalLineTo(19f)
+                moveTo(4f, 12f)
+                horizontalLineTo(6f)
+                moveTo(10f, 12f)
+                horizontalLineTo(20f)
+                moveTo(8f, 10f)
+                verticalLineTo(14f)
+            }
+        }.build()
+    }
+
+    val StationList: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "StationList",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(8f, 6f)
+                horizontalLineTo(20f)
+                moveTo(8f, 12f)
+                horizontalLineTo(20f)
+                moveTo(8f, 18f)
+                horizontalLineTo(20f)
+                moveTo(4f, 6f)
+                horizontalLineTo(4.01f)
+                moveTo(4f, 12f)
+                horizontalLineTo(4.01f)
+                moveTo(4f, 18f)
+                horizontalLineTo(4.01f)
+            }
+        }.build()
+    }
+
+    val Minus: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Minus",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }.build()
+    }
+
+    val Plus: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Plus",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(12f, 5f)
+                verticalLineTo(19f)
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }.build()
+    }
+}

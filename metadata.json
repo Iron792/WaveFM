@@ -1,0 +1,6 @@
+{
+  "name": "WaveFM",
+  "description": "Lightweight native Android FM radio tuner with Online Media3 streaming and Offline wired-headset FM hardware support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
