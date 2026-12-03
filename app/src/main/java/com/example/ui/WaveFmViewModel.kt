@@ -30,21 +30,24 @@ data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
-    val allStations: List<RadioStation> = StationRepository.stations,
-    val filteredStations: List<RadioStation> = StationRepository.stations,
+    val allStations: List<RadioStation> = StationRepository.fallbackStations,
+    val filteredStations: List<RadioStation> = StationRepository.fallbackStations,
     val favoriteStations: List<RadioStation> = emptyList(),
     val favoriteStationIds: Set<String> = emptySet(),
     val favoriteOfflineFrequencies: List<Float> = emptyList(),
     val isCurrentFavorite: Boolean = false,
+    val isLoadingStations: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showStationsSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
+    val searchQuery: String = "",
 )
 
 private data class SheetUiState(
     val showSettingsSheet: Boolean = false,
     val showStationsSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
+    val searchQuery: String = "",
 )
 
 class WaveFmViewModel(
@@ -58,14 +61,18 @@ class WaveFmViewModel(
     val uiState: StateFlow<WaveFmUiState> = combine(
         radioController.state,
         preferencesRepository.preferencesFlow,
+        StationRepository.stationsFlow,
+        StationRepository.isLoadingLive,
         sheetState,
-    ) { radioState, prefs, sheets ->
-        buildUiState(radioState, prefs, sheets)
+    ) { radioState, prefs, allStations, isLoadingLive, sheets ->
+        buildUiState(radioState, prefs, allStations, isLoadingLive, sheets)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = WaveFmUiState(
             radio = radioController.state.value,
+            allStations = StationRepository.stations,
+            filteredStations = StationRepository.stations,
             favoriteStations = StationRepository.stations.filter {
                 it.id in StationRepository.defaultFavoriteIds
             },
@@ -91,6 +98,20 @@ class WaveFmViewModel(
                         radioController.selectStation(station, autoPlay = false)
                     }
                 }
+            }
+        }
+        // Load cached Indian stations immediately and refresh live Radio Browser API in background
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                StationRepository.initializeAndRefresh(getApplication(), forceRefresh = false)
+            }
+        }
+    }
+
+    fun onRefreshStations() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                StationRepository.initializeAndRefresh(getApplication(), forceRefresh = true)
             }
         }
     }
@@ -204,6 +225,10 @@ class WaveFmViewModel(
         sheetState.update { it.copy(selectedGenreFilter = genre) }
     }
 
+    fun onSearchQueryChanged(query: String) {
+        sheetState.update { it.copy(searchQuery = query) }
+    }
+
     private fun persistCurrentSession() {
         val snapshot = radioController.state.value
         viewModelScope.launch(Dispatchers.IO) {
@@ -214,14 +239,24 @@ class WaveFmViewModel(
     private fun buildUiState(
         radioState: RadioControllerState,
         prefs: WaveFmUserPreferences,
+        allStations: List<RadioStation>,
+        isLoadingLive: Boolean,
         sheets: SheetUiState,
     ): WaveFmUiState {
-        val favoriteStations = StationRepository.stations.filter { it.id in prefs.favoriteStationIds }
-        val filteredStations = if (sheets.selectedGenreFilter == null) {
-            StationRepository.stations
-        } else {
-            StationRepository.stations.filter { it.genre == sheets.selectedGenreFilter }
+        val favoriteStations = allStations.filter { it.id in prefs.favoriteStationIds }
+        val trimmedQuery = sheets.searchQuery.trim()
+        val filteredStations = allStations.filter { station ->
+            val genreMatches = sheets.selectedGenreFilter == null ||
+                station.genre.equals(sheets.selectedGenreFilter, ignoreCase = true)
+            val queryMatches = trimmedQuery.isEmpty() ||
+                station.name.contains(trimmedQuery, ignoreCase = true) ||
+                station.location.contains(trimmedQuery, ignoreCase = true) ||
+                station.language.contains(trimmedQuery, ignoreCase = true) ||
+                station.genre.contains(trimmedQuery, ignoreCase = true) ||
+                station.frequencyLabel.contains(trimmedQuery, ignoreCase = true)
+            genreMatches && queryMatches
         }
+
         val offlinePresetFloats = prefs.favoriteOfflineFrequencies
             .mapNotNull { it.toFloatOrNull() }
             .map { FmBandConfig.snapFrequency(it) }
@@ -238,15 +273,17 @@ class WaveFmViewModel(
             radio = radioState,
             themeMode = prefs.themeMode,
             dynamicColor = prefs.dynamicColor,
-            allStations = StationRepository.stations,
+            allStations = allStations,
             filteredStations = filteredStations,
             favoriteStations = favoriteStations,
             favoriteStationIds = prefs.favoriteStationIds,
             favoriteOfflineFrequencies = offlinePresetFloats,
             isCurrentFavorite = isCurrentFavorite,
+            isLoadingStations = isLoadingLive,
             showSettingsSheet = sheets.showSettingsSheet,
             showStationsSheet = sheets.showStationsSheet,
             selectedGenreFilter = sheets.selectedGenreFilter,
+            searchQuery = sheets.searchQuery,
         )
     }
 

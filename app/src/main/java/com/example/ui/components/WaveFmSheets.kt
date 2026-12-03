@@ -22,14 +22,19 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -268,7 +273,11 @@ fun StationDirectorySheet(
     currentStationId: String?,
     favoriteStationIds: Set<String>,
     selectedGenre: String?,
+    searchQuery: String,
+    isLoadingStations: Boolean,
     onSelectGenre: (String?) -> Unit,
+    onSearchQueryChanged: (String) -> Unit,
+    onRefreshStations: () -> Unit,
     onSelectStation: (RadioStation) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -299,20 +308,95 @@ fun StationDirectorySheet(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_stations_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.cd_close_sheet),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onRefreshStations,
+                        enabled = !isLoadingStations,
+                        modifier = Modifier.testTag("refresh_stations_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.cd_refresh_stations),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_stations_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.cd_close_sheet),
+                        )
+                    }
                 }
             }
 
-            // Genre filter bar
+            // Subtle loading indicator while fetching live Indian stations
+            if (isLoadingStations) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .height(2.dp)
+                        .testTag("directory_loading_indicator"),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+
+            // Lightweight search bar for station name, city, or language
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChanged,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.search_stations_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onSearchQueryChanged("") },
+                            modifier = Modifier.testTag("clear_search_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cd_clear_search),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else null,
+                shape = MaterialTheme.shapes.medium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .testTag("station_search_input"),
+            )
+
+            // Indian listening category filter chips
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "all") {
@@ -334,43 +418,81 @@ fun StationDirectorySheet(
                             selected = selectedGenre == null,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
                         ),
+                        modifier = Modifier.testTag("filter_chip_all"),
                     )
                 }
-                items(StationRepository.genres, key = { it }) { genre ->
+                items(StationRepository.categories, key = { it }) { genre ->
                     val isSelected = selectedGenre == genre
                     FilterChip(
                         selected = isSelected,
                         onClick = { onSelectGenre(if (isSelected) null else genre) },
                         label = { Text(genre) },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else null,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSelected,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
                         ),
+                        modifier = Modifier.testTag("filter_chip_${genre.lowercase()}"),
                     )
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(380.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(stations, key = { it.id }) { station ->
-                    val isCurrent = station.id == currentStationId
-                    val isFavorite = station.id in favoriteStationIds
-                    StationDirectoryRow(
-                        station = station,
-                        isCurrent = isCurrent,
-                        isFavorite = isFavorite,
-                        onClick = {
-                            onSelectStation(station)
-                            onDismiss()
-                        },
-                        onToggleFavorite = { onToggleFavorite(station.id) },
-                    )
+            if (stations.isEmpty()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_search_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.empty_search_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(stations, key = { it.id }) { station ->
+                        val isCurrent = station.id == currentStationId
+                        val isFavorite = station.id in favoriteStationIds
+                        StationDirectoryRow(
+                            station = station,
+                            isCurrent = isCurrent,
+                            isFavorite = isFavorite,
+                            onClick = {
+                                onSelectStation(station)
+                                onDismiss()
+                            },
+                            onToggleFavorite = { onToggleFavorite(station.id) },
+                        )
+                    }
                 }
             }
         }

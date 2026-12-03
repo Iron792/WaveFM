@@ -47,9 +47,9 @@ class WaveFmPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Allow cross-protocol redirects (HTTPS <-> HTTP) commonly used by public radio CDNs
+        // Allow cross-protocol redirects (HTTPS <-> HTTP) and set WaveFM/1.0 User-Agent for Indian streams
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("WaveFM/1.0 (Android; Media3)")
+            .setUserAgent("WaveFM/1.0")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)

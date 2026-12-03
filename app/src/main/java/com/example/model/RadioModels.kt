@@ -58,6 +58,7 @@ data class RadioStation(
     val genre: String,
     val location: String,
     val bitrateLabel: String,
+    val language: String = "Hindi",
 ) {
     val frequencyLabel: String
         get() = FmBandConfig.formatFrequency(frequencyMhz)
@@ -79,6 +80,7 @@ data class RadioControllerState(
     val currentStation: RadioStation? = null,
     val liveMetadataTitle: String? = null,
     val errorMessage: String? = null,
+    val errorEventId: Long = 0L,
     val offlineStatus: OfflineHardwareStatus = OfflineHardwareStatus(),
 ) {
     val isPlaying: Boolean

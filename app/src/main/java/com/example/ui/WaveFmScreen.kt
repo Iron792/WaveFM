@@ -58,13 +58,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -117,9 +122,22 @@ fun WaveFmScreen(
     onOpenStationsSheet: () -> Unit,
     onDismissStationsSheet: () -> Unit,
     onSelectGenreFilter: (String?) -> Unit,
+    onSearchQueryChanged: (String) -> Unit,
+    onRefreshStations: () -> Unit,
 ) {
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val offlineFallbackMsg = stringResource(R.string.error_stream_unavailable)
+    LaunchedEffect(uiState.radio.errorEventId) {
+        if (uiState.radio.errorEventId > 0L && uiState.radio.mode == RadioMode.ONLINE) {
+            snackbarHostState.showSnackbar(
+                message = uiState.radio.errorMessage ?: offlineFallbackMsg,
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -147,6 +165,7 @@ fun WaveFmScreen(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -277,7 +296,11 @@ fun WaveFmScreen(
             currentStationId = uiState.radio.currentStation?.id,
             favoriteStationIds = uiState.favoriteStationIds,
             selectedGenre = uiState.selectedGenreFilter,
+            searchQuery = uiState.searchQuery,
+            isLoadingStations = uiState.isLoadingStations,
             onSelectGenre = onSelectGenreFilter,
+            onSearchQueryChanged = onSearchQueryChanged,
+            onRefreshStations = onRefreshStations,
             onSelectStation = onSelectStation,
             onToggleFavorite = onToggleStationFavorite,
             onDismiss = onDismissStationsSheet,

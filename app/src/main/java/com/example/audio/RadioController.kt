@@ -117,6 +117,7 @@ class UnifiedRadioController(
                 current.copy(
                     playbackState = PlaybackState.ERROR,
                     errorMessage = mapPlaybackError(error),
+                    errorEventId = current.errorEventId + 1L,
                 )
             }
         }
@@ -172,7 +173,8 @@ class UnifiedRadioController(
                     _state.update {
                         it.copy(
                             playbackState = PlaybackState.ERROR,
-                            errorMessage = "Unable to connect to audio service. Tap Retry.",
+                            errorMessage = "Station temporarily offline",
+                            errorEventId = it.errorEventId + 1L,
                         )
                     }
                 }
@@ -190,7 +192,8 @@ class UnifiedRadioController(
                 _state.update {
                     it.copy(
                         playbackState = PlaybackState.ERROR,
-                        errorMessage = "Audio playback service unavailable. Tap Retry.",
+                        errorMessage = "Station temporarily offline",
+                        errorEventId = it.errorEventId + 1L,
                     )
                 }
             }
@@ -496,7 +499,8 @@ class UnifiedRadioController(
             _state.update {
                 it.copy(
                     playbackState = PlaybackState.ERROR,
-                    errorMessage = "Unable to start stream. Check network and tap Retry.",
+                    errorMessage = "Station temporarily offline",
+                    errorEventId = it.errorEventId + 1L,
                 )
             }
         }
@@ -520,18 +524,18 @@ class UnifiedRadioController(
     private fun mapPlaybackError(error: PlaybackException): String = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        -> "Network unavailable. Check your connection and tap Retry."
+        -> "Station temporarily offline"
 
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-        -> "Station stream is temporarily unavailable. Try another station."
+        -> "Station temporarily offline"
 
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_DECODING_FAILED,
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-        -> "Audio format not supported for this stream. Try another station."
+        -> "Station temporarily offline"
 
-        else -> "Unable to play stream (${error.errorCodeName}). Tap Retry."
+        else -> "Station temporarily offline"
     }
 
     companion object {

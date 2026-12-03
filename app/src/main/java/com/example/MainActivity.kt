@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
                     onOpenStationsSheet = viewModel::onOpenStationsSheet,
                     onDismissStationsSheet = viewModel::onDismissStationsSheet,
                     onSelectGenreFilter = viewModel::onSelectGenreFilter,
+                    onSearchQueryChanged = viewModel::onSearchQueryChanged,
+                    onRefreshStations = viewModel::onRefreshStations,
                 )
             }
         }

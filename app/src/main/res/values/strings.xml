@@ -58,6 +58,11 @@
     <string name="sheet_favorites_tab">Favorites</string>
     <string name="sheet_all_tab">Directory</string>
     <string name="filter_all_genres">All</string>
+    <string name="search_stations_placeholder">Search station, city, or language…</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_refresh_stations">Refresh live Indian stations</string>
+    <string name="empty_search_title">No matching stations</string>
+    <string name="empty_search_hint">Try searching for Mumbai, Bhopal, Hindi, Punjabi, or clear filters.</string>
 
     <!-- Settings / Theme Sheet -->
     <string name="settings_title">Appearance</string>
@@ -77,6 +82,6 @@
     <string name="settings_hardware_chip_available">Native FM tuner chip: Ready</string>
 
     <!-- Error / Snackbar -->
-    <string name="error_stream_unavailable">Unable to connect to stream. Check your network or try another station.</string>
+    <string name="error_stream_unavailable">Station temporarily offline</string>
     <string name="error_retry">Retry</string>
 </resources>
