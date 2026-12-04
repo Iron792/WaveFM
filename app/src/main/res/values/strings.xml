@@ -1,16 +1,9 @@
 <resources>
     <string name="app_name">WaveFM</string>
 
-    <!-- Modes -->
-    <string name="mode_online">Online</string>
-    <string name="mode_offline">Offline FM</string>
-
     <!-- Units & Frequency -->
     <string name="unit_mhz">MHz</string>
-    <string name="band_range_label">FM 87.5 – 108.0 MHz</string>
-    <string name="fm_band_badge">FM STEREO</string>
     <string name="online_stream_badge">LIVE STREAM</string>
-    <string name="offline_tuner_badge">HARDWARE FM</string>
 
     <!-- Playback Status -->
     <string name="status_playing">On Air</string>
@@ -25,11 +18,8 @@
     <!-- Offline FM Messages -->
     <string name="offline_headset_connected">3.5mm wired headset antenna detected</string>
     <string name="offline_headset_disconnected">Plug in 3.5mm wired earphones to use as an FM antenna</string>
-    <string name="offline_no_chip_detail">No native FM radio receiver chip detected on this device. Switch to Online mode to stream live stations over Wi-Fi or mobile data.</string>
-    <string name="offline_headset_needed_detail">Connect 3.5mm wired headphones — the cable acts as the FM antenna for local over-the-air reception.</string>
     <string name="offline_switch_to_online">Switch to Online</string>
     <string name="offline_manual_frequency_title">FM Broadcast Band</string>
-    <string name="offline_manual_frequency_subtitle">Local over-the-air carrier</string>
 
     <!-- Controls & Content Descriptions -->
     <string name="cd_settings">Appearance &amp; Settings</string>
@@ -39,24 +29,13 @@
     <string name="cd_next_station">Next station</string>
     <string name="cd_seek_down">Seek frequency down</string>
     <string name="cd_seek_up">Seek frequency up</string>
-    <string name="cd_step_down">Step down 0.1 MHz</string>
-    <string name="cd_step_up">Step up 0.1 MHz</string>
     <string name="cd_favorite_add">Save to favorites</string>
     <string name="cd_favorite_remove">Remove from favorites</string>
     <string name="cd_all_stations">Open all stations</string>
     <string name="cd_close_sheet">Close</string>
-    <string name="cd_signal_status">Signal status</string>
-    <string name="cd_antenna_status">Headset antenna status</string>
 
     <!-- Presets & Stations -->
-    <string name="section_favorites">Saved Presets</string>
-    <string name="section_all_stations">All Stations</string>
-    <string name="button_browse_all">Browse All</string>
-    <string name="empty_favorites_title">No saved presets yet</string>
-    <string name="empty_favorites_hint">Tap the heart icon while tuned to save a station or frequency.</string>
     <string name="sheet_stations_title">Radio Directory</string>
-    <string name="sheet_favorites_tab">Favorites</string>
-    <string name="sheet_all_tab">Directory</string>
     <string name="filter_all_genres">All</string>
     <string name="search_stations_placeholder">Search station, city, or language…</string>
     <string name="cd_clear_search">Clear search</string>

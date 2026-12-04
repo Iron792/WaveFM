@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.model.FmBandConfig
 import com.example.model.RadioStation
 import kotlinx.coroutines.Dispatchers
@@ -216,10 +217,10 @@ object StationRepository {
             if (liveStations.isNotEmpty()) {
                 val merged = mergeWithFallbackAnchors(liveStations)
                 _stationsFlow.value = mergeWithCustomStations(merged)
-                prefs.edit()
-                    .putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(merged))
-                    .putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
-                    .apply()
+                prefs.edit {
+                    putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(merged))
+                    putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
+                }
             }
         } finally {
             _isLoadingLive.value = false
@@ -256,9 +257,9 @@ object StationRepository {
             customStationsList.add(station)
             snapshotCustom = customStationsList.toList()
         }
-        prefs.edit()
-            .putString(KEY_CUSTOM_STATIONS, IndianRadioApiClient.serializeStations(snapshotCustom))
-            .apply()
+        prefs.edit {
+            putString(KEY_CUSTOM_STATIONS, IndianRadioApiClient.serializeStations(snapshotCustom))
+        }
         _stationsFlow.value = mergeWithCustomStations(_stationsFlow.value)
         station
     }

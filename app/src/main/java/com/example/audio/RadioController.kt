@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -18,6 +19,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.StationRepository
@@ -605,6 +607,7 @@ class UnifiedRadioController(
         return station?.bitrateLabel
     }
 
+    @OptIn(UnstableApi::class)
     private fun formatTrackSpec(format: Format): String? {
         val rawCodecs = format.codecs
         val codec = when {

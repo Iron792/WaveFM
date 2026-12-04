@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
@@ -135,7 +136,7 @@ object StationArtworkGenerator {
         artworkCache.get(cacheKey)?.let { return it }
 
         val size = 384
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(size, size)
         val canvas = Canvas(bitmap)
         val palette = paletteForGenre(genre)
 

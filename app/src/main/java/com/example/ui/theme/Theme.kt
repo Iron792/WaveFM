@@ -137,7 +137,10 @@ fun WaveFmTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isStatusBarContrastEnforced = false
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    @Suppress("DEPRECATION")
+                    window.isStatusBarContrastEnforced = false
+                }
                 window.isNavigationBarContrastEnforced = false
             }
             val insetsController = WindowCompat.getInsetsController(window, view)
