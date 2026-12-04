@@ -26,6 +26,8 @@ object StationRepository {
 
     private val customStationsList = mutableListOf<RadioStation>()
 
+    const val FILTER_FAVORITES: String = "__FAVORITES__"
+
     val categories: List<String> = listOf(
         "Bollywood",
         "Indie",

@@ -20,7 +20,8 @@ private val Context.waveFmDataStore: DataStore<Preferences> by preferencesDataSt
 )
 
 data class WaveFmUserPreferences(
-    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = true,
     val favoriteStationIds: Set<String> = StationRepository.defaultFavoriteIds,
     val favoriteOfflineFrequencies: Set<String> = emptySet(),
@@ -32,6 +33,7 @@ class WaveFmPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val FAVORITE_STATIONS = stringSetPreferencesKey("favorite_station_ids")
         val FAVORITE_OFFLINE_FREQS = stringSetPreferencesKey("favorite_offline_freqs")
@@ -41,9 +43,14 @@ class WaveFmPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<WaveFmUserPreferences> = context.waveFmDataStore.data.map { prefs ->
-        val themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
-            runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.AMOLED)
-        } ?: AppThemeMode.AMOLED
+        val rawTheme = prefs[Keys.THEME_MODE]
+        val wasLegacyAmoled = rawTheme == "AMOLED"
+        val themeMode = when {
+            wasLegacyAmoled -> AppThemeMode.DARK
+            rawTheme != null -> runCatching { AppThemeMode.valueOf(rawTheme) }.getOrDefault(AppThemeMode.DARK)
+            else -> AppThemeMode.DARK
+        }
+        val amoledBlack = if (wasLegacyAmoled) true else (prefs[Keys.AMOLED_BLACK] ?: true)
 
         val dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true
 
@@ -64,6 +71,7 @@ class WaveFmPreferencesRepository(private val context: Context) {
 
         WaveFmUserPreferences(
             themeMode = themeMode,
+            amoledBlack = amoledBlack,
             dynamicColor = dynamicColor,
             favoriteStationIds = favoriteStations,
             favoriteOfflineFrequencies = favoriteOfflineFreqs,
@@ -75,6 +83,12 @@ class WaveFmPreferencesRepository(private val context: Context) {
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.waveFmDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        context.waveFmDataStore.edit { prefs ->
+            prefs[Keys.AMOLED_BLACK] = enabled
         }
     }
 

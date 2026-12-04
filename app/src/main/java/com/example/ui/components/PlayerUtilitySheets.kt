@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,8 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -27,8 +32,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,12 +51,14 @@ import com.example.model.RadioControllerState
 import com.example.model.RadioMode
 import com.example.ui.icons.WaveFmIcons
 import com.example.ui.theme.FrequencyMonoLabelStyle
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerBottomSheet(
     remainingSeconds: Int?,
     formattedRemaining: String?,
+    accentColor: Color,
     onSelectMinutes: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -76,7 +91,7 @@ fun SleepTimerBottomSheet(
                     Icon(
                         imageVector = WaveFmIcons.BedtimeMoon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = accentColor,
                         modifier = Modifier.size(22.dp),
                     )
                     Text(
@@ -104,7 +119,7 @@ fun SleepTimerBottomSheet(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isActive) {
-                    MaterialTheme.colorScheme.primary
+                    accentColor
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
@@ -134,21 +149,21 @@ fun SleepTimerBottomSheet(
                         },
                         shape = MaterialTheme.shapes.medium,
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            accentColor.copy(alpha = 0.20f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainer
                         },
                         border = BorderStroke(
-                            width = 1.dp,
+                            width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
+                                accentColor.copy(alpha = 0.80f)
                             } else {
                                 MaterialTheme.colorScheme.outlineVariant
                             },
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .height(52.dp)
                             .testTag("sleep_preset_${minutes}m"),
                     ) {
                         Column(
@@ -159,10 +174,11 @@ fun SleepTimerBottomSheet(
                                 text = stringResource(labelRes),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
                                     MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
+                                maxLines = 1,
                             )
                         }
                     }
@@ -176,11 +192,23 @@ fun SleepTimerBottomSheet(
 @Composable
 fun StreamInfoBottomSheet(
     radio: RadioControllerState,
+    accentColor: Color,
     onRetryStream: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     val station = radio.currentStation
+    var urlCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(urlCopied) {
+        if (urlCopied) {
+            delay(2_000L)
+            urlCopied = false
+        }
+    }
+
+    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -230,6 +258,7 @@ fun StreamInfoBottomSheet(
                     InfoFieldRow(
                         label = stringResource(R.string.stream_info_now_playing),
                         value = radio.liveMetadataTitle ?: stringResource(R.string.stream_info_no_icy),
+                        maxLines = 1,
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     InfoFieldRow(
@@ -246,7 +275,7 @@ fun StreamInfoBottomSheet(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         InfoFieldRow(
                             label = stringResource(R.string.stream_info_location),
-                            value = "${station.genre} • ${station.location}",
+                            value = station.displaySubtitle,
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         InfoFieldRow(
@@ -254,11 +283,63 @@ fun StreamInfoBottomSheet(
                             value = station.language,
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        InfoFieldRow(
-                            label = stringResource(R.string.stream_info_source),
-                            value = station.streamUrl,
-                            mono = true,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.stream_info_source),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (urlCopied) {
+                                        Text(
+                                            text = stringResource(R.string.stream_url_copied),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accentColor,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = station.streamUrl,
+                                    style = FrequencyMonoLabelStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("Stream URL", station.streamUrl)
+                                    )
+                                    urlCopied = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("copy_stream_url_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (urlCopied) Icons.Filled.Check else WaveFmIcons.Copy,
+                                    contentDescription = stringResource(R.string.cd_copy_url),
+                                    tint = if (urlCopied) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -270,6 +351,10 @@ fun StreamInfoBottomSheet(
                         onDismiss()
                     },
                     shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accentColor,
+                        contentColor = onAccentColor,
+                    ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier
                         .align(Alignment.End)
@@ -296,6 +381,7 @@ private fun InfoFieldRow(
     label: String,
     value: String,
     mono: Boolean = false,
+    maxLines: Int = 2,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -307,7 +393,7 @@ private fun InfoFieldRow(
             text = value,
             style = if (mono) FrequencyMonoLabelStyle else MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }

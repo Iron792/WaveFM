@@ -22,7 +22,6 @@ enum class AppThemeMode {
     SYSTEM,
     LIGHT,
     DARK,
-    AMOLED,
 }
 
 private val WaveFmLightColorScheme = lightColorScheme(
@@ -109,7 +108,8 @@ val WaveFmShapes = Shapes(
 
 @Composable
 fun WaveFmTheme(
-    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    themeMode: AppThemeMode = AppThemeMode.DARK,
+    amoledBlack: Boolean = true,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
@@ -117,9 +117,9 @@ fun WaveFmTheme(
     val useDarkTheme = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
         AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
+        AppThemeMode.DARK -> true
     }
-    val useAmoledBlack = themeMode == AppThemeMode.AMOLED
+    val useAmoledBlack = useDarkTheme && amoledBlack
 
     val context = LocalContext.current
     val baseScheme = when {

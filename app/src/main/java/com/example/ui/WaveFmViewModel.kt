@@ -32,7 +32,8 @@ import java.util.Locale
 @Immutable
 data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
-    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = true,
     val volumeFraction: Float = 0.7f,
     val sleepTimerRemainingSeconds: Int? = null,
@@ -250,13 +251,11 @@ class WaveFmViewModel(
     }
 
     fun onAddCustomStream(name: String, url: String): Boolean {
+        val cleanName = name.trim()
         val trimmedUrl = url.trim()
-        if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
-            !trimmedUrl.startsWith("https://", ignoreCase = true)
-        ) {
+        if (cleanName.isBlank() || !isValidStreamUrl(trimmedUrl)) {
             return false
         }
-        val cleanName = name.trim().ifBlank { "Custom Stream" }
         viewModelScope.launch(Dispatchers.IO) {
             val added = StationRepository.addCustomStation(
                 context = getApplication(),
@@ -315,9 +314,7 @@ class WaveFmViewModel(
 
     fun onAmoledBlackToggled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            preferencesRepository.setThemeMode(
-                if (enabled) AppThemeMode.AMOLED else AppThemeMode.DARK
-            )
+            preferencesRepository.setAmoledBlack(enabled)
         }
     }
 
@@ -385,8 +382,11 @@ class WaveFmViewModel(
         val favoriteStations = allStations.filter { it.id in prefs.favoriteStationIds }
         val trimmedQuery = utility.searchQuery.trim()
         val filteredStations = allStations.filter { station ->
-            val genreMatches = utility.selectedGenreFilter == null ||
-                station.genre.equals(utility.selectedGenreFilter, ignoreCase = true)
+            val genreMatches = when (utility.selectedGenreFilter) {
+                null -> true
+                StationRepository.FILTER_FAVORITES -> station.id in prefs.favoriteStationIds
+                else -> station.genre.equals(utility.selectedGenreFilter, ignoreCase = true)
+            }
             val queryMatches = trimmedQuery.isEmpty() ||
                 station.name.contains(trimmedQuery, ignoreCase = true) ||
                 station.location.contains(trimmedQuery, ignoreCase = true) ||
@@ -411,6 +411,7 @@ class WaveFmViewModel(
         return WaveFmUiState(
             radio = radioState,
             themeMode = prefs.themeMode,
+            amoledBlack = prefs.amoledBlack,
             dynamicColor = prefs.dynamicColor,
             volumeFraction = volumeFraction,
             sleepTimerRemainingSeconds = utility.sleepTimerRemainingSeconds,
@@ -428,6 +429,20 @@ class WaveFmViewModel(
             selectedGenreFilter = utility.selectedGenreFilter,
             searchQuery = utility.searchQuery,
         )
+    }
+
+    companion object {
+        fun isValidStreamUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.contains(" ") || trimmed.contains("\n")) return false
+            val withoutScheme = when {
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
+                trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
+                else -> return false
+            }
+            val host = withoutScheme.substringBefore('/').substringBefore('?').substringBefore(':')
+            return host.isNotBlank() && host.contains('.')
+        }
     }
 
     override fun onCleared() {

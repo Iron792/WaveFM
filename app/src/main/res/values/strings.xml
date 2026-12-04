@@ -37,21 +37,23 @@
     <!-- Presets & Stations -->
     <string name="sheet_stations_title">Radio Directory</string>
     <string name="filter_all_genres">All</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_favorites_count">Favorites (%1$d)</string>
     <string name="search_stations_placeholder">Search station, city, or language…</string>
     <string name="cd_clear_search">Clear search</string>
     <string name="cd_refresh_stations">Refresh live Indian stations</string>
     <string name="empty_search_title">No matching stations</string>
     <string name="empty_search_hint">Try searching for Mumbai, Bhopal, Hindi, Punjabi, or clear filters.</string>
 
-    <!-- Settings / Theme Sheet -->
-    <string name="settings_title">Appearance</string>
+    <!-- Settings Sheet -->
+    <string name="settings_title">Settings</string>
     <string name="settings_theme_mode">Theme Mode</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
-    <string name="theme_amoled">AMOLED</string>
     <string name="settings_amoled_title">Pure AMOLED Black</string>
-    <string name="settings_amoled_subtitle">True #000000 surfaces in dark mode for OLED screens</string>
+    <string name="settings_amoled_subtitle">True #000000 surfaces in dark or system-dark mode</string>
+    <string name="settings_amoled_light_note">Available in Dark or System dark mode</string>
     <string name="settings_dynamic_color_title">Material You Dynamic Color</string>
     <string name="settings_dynamic_color_subtitle">Match accent colors to your system wallpaper (Android 12+)</string>
     <string name="settings_hardware_info_title">FM Hardware Status</string>
@@ -89,11 +91,13 @@
     <!-- Stream Details Sheet -->
     <string name="stream_info_title">Stream Details</string>
     <string name="stream_info_now_playing">Now Playing (ICY)</string>
-    <string name="stream_info_no_icy">Live broadcast metadata unavailable for this station</string>
+    <string name="stream_info_no_icy">Unavailable for this station</string>
     <string name="stream_info_quality">Audio Stream</string>
     <string name="stream_info_source">Stream URL</string>
     <string name="stream_info_language">Language</string>
     <string name="stream_info_location">Region</string>
+    <string name="cd_copy_url">Copy stream URL</string>
+    <string name="stream_url_copied">Copied</string>
 
     <!-- Custom Stream URL -->
     <string name="custom_stream_title">Add Custom Stream URL</string>

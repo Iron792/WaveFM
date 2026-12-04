@@ -7,12 +7,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.audio.StationArtworkGenerator
+import com.example.model.RadioControllerState
 import com.example.model.RadioMode
 import com.example.model.RadioStation
 import com.example.ui.components.HeroTunerCard
@@ -161,7 +168,7 @@ fun WaveFmScreen(
     }
 
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val bottomBackground = if (isDarkSurface && uiState.themeMode == AppThemeMode.AMOLED) {
+    val bottomBackground = if (isDarkSurface && uiState.amoledBlack) {
         Color.Black
     } else {
         MaterialTheme.colorScheme.background
@@ -181,6 +188,7 @@ fun WaveFmScreen(
         animationSpec = tween(durationMillis = 420),
         label = "screenAccent",
     )
+    val sheetAccent = if (isDarkSurface) animatedAccent else MaterialTheme.colorScheme.primary
 
     Box(
         modifier = Modifier
@@ -219,16 +227,16 @@ fun WaveFmScreen(
                     .fillMaxSize()
                     .widthIn(max = 520.dp)
                     .then(if (isCompactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 10.dp)
 
                 Column(
                     modifier = columnModifier,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Minimal top header bar
+                    // Minimal top header bar with breathing room below status bar
                     PlayerTopHeader(
                         formattedSleepTimer = uiState.formattedSleepTimer,
-                        accentColor = animatedAccent,
+                        accentColor = sheetAccent,
                         isDarkSurface = isDarkSurface,
                         onOpenSleepTimer = onOpenSleepTimerSheet,
                     )
@@ -264,9 +272,9 @@ fun WaveFmScreen(
                         onCommit = onFrequencyCommit,
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // 3. Centered Station Title & Live ICY / Genre Subtitle
+                    // 3. Centered Station Title & Live ICY / Clean Subtitle
                     CenteredStationInfo(
                         radio = radio,
                         isDarkSurface = isDarkSurface,
@@ -274,12 +282,12 @@ fun WaveFmScreen(
 
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    // 4. 5-Button Playback Row
+                    // 4. 5-Button Playback Row with Prominent Accent Play/Pause Button
                     PlayerTransportRow(
                         mode = radio.mode,
                         isPlaying = radio.isPlaying,
                         isBuffering = radio.isBuffering,
-                        accentColor = animatedAccent,
+                        accentColor = sheetAccent,
                         isDarkSurface = isDarkSurface,
                         onToggleMode = onToggleMode,
                         onPreviousOrSeekDown = onPreviousOrSeekDown,
@@ -297,7 +305,7 @@ fun WaveFmScreen(
                         onVolumeChanged = onVolumeChanged,
                     )
 
-                    // 6. Audio Quality Spec Badge
+                    // 6. Audio Quality Spec Badge (monospace technical readout)
                     val qualityLabel = radio.audioQualitySpec
                         ?: if (radio.mode == RadioMode.OFFLINE) {
                             stringResource(R.string.quality_fm_hardware)
@@ -323,7 +331,7 @@ fun WaveFmScreen(
                     BottomUtilityBar(
                         isFavorite = uiState.isCurrentFavorite,
                         isSleepTimerActive = uiState.isSleepTimerActive,
-                        accentColor = animatedAccent,
+                        accentColor = sheetAccent,
                         isDarkSurface = isDarkSurface,
                         onOpenStreamInfo = onOpenStreamInfoSheet,
                         onToggleFavorite = onToggleCurrentFavorite,
@@ -339,7 +347,9 @@ fun WaveFmScreen(
     if (uiState.showSettingsSheet) {
         SettingsBottomSheet(
             themeMode = uiState.themeMode,
+            amoledBlack = uiState.amoledBlack,
             dynamicColor = uiState.dynamicColor,
+            accentColor = sheetAccent,
             offlineStatus = radio.offlineStatus,
             onThemeModeSelected = onThemeModeSelected,
             onAmoledBlackToggled = onAmoledBlackToggled,
@@ -354,9 +364,11 @@ fun WaveFmScreen(
             stations = uiState.filteredStations,
             currentStationId = radio.currentStation?.id,
             favoriteStationIds = uiState.favoriteStationIds,
+            favoriteCount = uiState.favoriteStations.size,
             selectedGenre = uiState.selectedGenreFilter,
             searchQuery = uiState.searchQuery,
             isLoadingStations = uiState.isLoadingStations,
+            accentColor = sheetAccent,
             onSelectGenre = onSelectGenreFilter,
             onSearchQueryChanged = onSearchQueryChanged,
             onRefreshStations = onRefreshStations,
@@ -370,6 +382,7 @@ fun WaveFmScreen(
         SleepTimerBottomSheet(
             remainingSeconds = uiState.sleepTimerRemainingSeconds,
             formattedRemaining = uiState.formattedSleepTimer,
+            accentColor = sheetAccent,
             onSelectMinutes = onSetSleepTimer,
             onDismiss = onDismissSleepTimerSheet,
         )
@@ -378,6 +391,7 @@ fun WaveFmScreen(
     if (uiState.showStreamInfoSheet) {
         StreamInfoBottomSheet(
             radio = radio,
+            accentColor = sheetAccent,
             onRetryStream = onRetryStream,
             onDismiss = onDismissStreamInfoSheet,
         )
@@ -396,7 +410,7 @@ private fun PlayerTopHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp),
+            .height(42.dp),
     ) {
         Row(
             modifier = Modifier.align(Alignment.Center),
@@ -406,7 +420,7 @@ private fun PlayerTopHeader(
             Icon(
                 imageVector = WaveFmIcons.RadioAntenna,
                 contentDescription = null,
-                tint = if (isDarkSurface) accentColor else MaterialTheme.colorScheme.primary,
+                tint = accentColor,
                 modifier = Modifier.size(18.dp),
             )
             Text(
@@ -450,7 +464,7 @@ private fun PlayerTopHeader(
 
 @Composable
 private fun CenteredStationInfo(
-    radio: com.example.model.RadioControllerState,
+    radio: RadioControllerState,
     isDarkSurface: Boolean,
 ) {
     val primaryTitle = if (radio.mode == RadioMode.ONLINE) {
@@ -460,9 +474,7 @@ private fun CenteredStationInfo(
     }
 
     val subtitle = if (radio.mode == RadioMode.ONLINE) {
-        radio.liveMetadataTitle ?: radio.currentStation?.let {
-            "${it.genre} • ${it.location}"
-        }.orEmpty()
+        radio.liveMetadataTitle ?: radio.currentStation?.displaySubtitle.orEmpty()
     } else {
         stringResource(
             if (radio.offlineStatus.isHeadsetAntennaConnected) {
@@ -475,7 +487,7 @@ private fun CenteredStationInfo(
 
     val titleColor = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
     val subtitleColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.64f)
+        Color.White.copy(alpha = 0.68f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -501,7 +513,7 @@ private fun CenteredStationInfo(
             style = MaterialTheme.typography.bodyMedium,
             color = subtitleColor,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("station_subtitle"),
         )
@@ -527,16 +539,21 @@ private fun PlayerTransportRow(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val playContainerColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val playContentColor = if (isDarkSurface) {
-        Color.White
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    }
+
+    // High-contrast accent Play/Pause fill with crisp readable foreground icon
+    val playContainerColor = accentColor
+    val playContentColor = if (accentColor.luminance() > 0.38f) Color(0xFF101216) else Color.White
+
+    val playInteractionSource = remember { MutableInteractionSource() }
+    val isPlayPressed by playInteractionSource.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = if (isPlayPressed) 0.91f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "playButtonScale",
+    )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -587,16 +604,21 @@ private fun PlayerTransportRow(
             )
         }
 
-        // 3. Prominent Circular Flat Tonal Play / Pause Button (no drop shadow)
+        // 3. Prominent Circular Accent Play / Pause Button (flat, no drop shadow, tactile press scale)
         FilledIconButton(
             onClick = onTogglePlayPause,
             shape = CircleShape,
+            interactionSource = playInteractionSource,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = playContainerColor,
                 contentColor = playContentColor,
             ),
             modifier = Modifier
-                .size(68.dp)
+                .size(72.dp)
+                .graphicsLayer {
+                    scaleX = playScale
+                    scaleY = playScale
+                }
                 .testTag("play_pause_button"),
         ) {
             AnimatedContent(
@@ -675,7 +697,6 @@ private fun BottomUtilityBar(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val activeTint = if (isDarkSurface) accentColor else MaterialTheme.colorScheme.primary
 
     Row(
         modifier = Modifier
@@ -712,7 +733,7 @@ private fun BottomUtilityBar(
                 contentDescription = stringResource(
                     if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
                 ),
-                tint = if (isFavorite) activeTint else idleTint,
+                tint = if (isFavorite) accentColor else idleTint,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -727,7 +748,7 @@ private fun BottomUtilityBar(
             Icon(
                 imageVector = WaveFmIcons.BedtimeMoon,
                 contentDescription = stringResource(R.string.cd_sleep_timer),
-                tint = if (isSleepTimerActive) activeTint else idleTint,
+                tint = if (isSleepTimerActive) accentColor else idleTint,
                 modifier = Modifier.size(21.dp),
             )
         }
@@ -747,7 +768,7 @@ private fun BottomUtilityBar(
             )
         }
 
-        // 5. More / Appearance & Custom Stream Settings
+        // 5. Settings
         IconButton(
             onClick = onOpenSettings,
             modifier = Modifier

@@ -149,7 +149,12 @@ fun HeroTunerCard(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top bar: LIVE / FM pill on left, status pill on right
+            val showOfflineNotice = radio.mode == RadioMode.OFFLINE &&
+                radio.offlineStatus.reason != FmStatusReason.READY
+            val showOnlineError = radio.mode == RadioMode.ONLINE &&
+                radio.playbackState == PlaybackState.ERROR
+
+            // Top bar: LIVE / FM pill on left; hide top-right status pill when center offline warning is active
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -161,18 +166,20 @@ fun HeroTunerCard(
                     isPlaying = radio.isPlaying,
                     accentColor = animatedAccent,
                 )
-                HeroStatusBadge(
-                    mode = radio.mode,
-                    playbackState = radio.playbackState,
-                    offlineReason = radio.offlineStatus.reason,
-                    accentColor = animatedAccent,
-                )
+                if (!showOfflineNotice) {
+                    HeroStatusBadge(
+                        mode = radio.mode,
+                        playbackState = radio.playbackState,
+                        offlineReason = radio.offlineStatus.reason,
+                        accentColor = animatedAccent,
+                    )
+                }
             }
 
             // Centerpiece: crisp tabular frequency readout
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -188,18 +195,13 @@ fun HeroTunerCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.unit_mhz),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = FrequencyMonoLabelStyle.copy(fontSize = 15.sp),
                         color = animatedAccent,
-                        modifier = Modifier.padding(bottom = 12.dp),
+                        modifier = Modifier.padding(bottom = 13.dp),
                     )
                 }
 
                 // Inline contextual notice for Offline hardware / Online error
-                val showOfflineNotice = radio.mode == RadioMode.OFFLINE &&
-                    radio.offlineStatus.reason != FmStatusReason.READY
-                val showOnlineError = radio.mode == RadioMode.ONLINE &&
-                    radio.playbackState == PlaybackState.ERROR
-
                 AnimatedVisibility(
                     visible = showOfflineNotice || showOnlineError,
                     enter = fadeIn(),
@@ -208,12 +210,12 @@ fun HeroTunerCard(
                     if (showOfflineNotice) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.34f),
+                            color = Color.Black.copy(alpha = 0.36f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier.testTag("offline_notice_banner"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -225,19 +227,24 @@ fun HeroTunerCard(
                                             R.string.status_no_hardware
                                         }
                                     ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.88f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.45f),
+                                )
                                 TextButton(
                                     onClick = onSwitchToOnline,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                     modifier = Modifier.testTag("switch_to_online_button"),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.offline_switch_to_online),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = animatedAccent,
                                     )
                                 }

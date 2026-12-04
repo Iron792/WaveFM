@@ -62,6 +62,30 @@ data class RadioStation(
 ) {
     val frequencyLabel: String
         get() = FmBandConfig.formatFrequency(frequencyMhz)
+
+    /**
+     * Clean subtitle that replaces generic/redundant locations ("India", "India, IN", blank)
+     * with the station's primary language or "Live".
+     */
+    val displaySubtitle: String
+        get() {
+            val cleanedCity = location.trim()
+                .removeSuffix(", IN")
+                .removeSuffix(",IN")
+                .trim()
+            val hasSpecificLocation = cleanedCity.isNotEmpty() &&
+                !cleanedCity.equals("India", ignoreCase = true) &&
+                !cleanedCity.equals("IN", ignoreCase = true) &&
+                !cleanedCity.equals("Custom", ignoreCase = true)
+
+            if (hasSpecificLocation) {
+                return "$genre • $location"
+            }
+
+            val primaryLang = language.trim()
+                .takeIf { it.isNotBlank() && !it.equals("Custom", ignoreCase = true) }
+            return if (primaryLang != null) "$genre • $primaryLang" else "$genre • Live"
+        }
 }
 
 @Immutable

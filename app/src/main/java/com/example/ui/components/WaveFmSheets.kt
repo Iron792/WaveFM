@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -44,6 +46,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -53,7 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +68,7 @@ import com.example.R
 import com.example.data.StationRepository
 import com.example.model.OfflineHardwareStatus
 import com.example.model.RadioStation
+import com.example.ui.WaveFmViewModel
 import com.example.ui.icons.WaveFmIcons
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FrequencyMonoLabelStyle
@@ -70,7 +77,9 @@ import com.example.ui.theme.FrequencyMonoLabelStyle
 @Composable
 fun SettingsBottomSheet(
     themeMode: AppThemeMode,
+    amoledBlack: Boolean,
     dynamicColor: Boolean,
+    accentColor: Color,
     offlineStatus: OfflineHardwareStatus,
     onThemeModeSelected: (AppThemeMode) -> Unit,
     onAmoledBlackToggled: (Boolean) -> Unit,
@@ -81,7 +90,13 @@ fun SettingsBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customName by remember { mutableStateOf("") }
     var customUrl by remember { mutableStateOf("") }
-    var urlError by remember { mutableStateOf(false) }
+
+    val isNameValid = customName.trim().isNotEmpty()
+    val isUrlValid = WaveFmViewModel.isValidStreamUrl(customUrl)
+    val showInlineUrlError = customUrl.isNotBlank() && !isUrlValid
+    val canSubmitStream = isNameValid && isUrlValid
+    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val amoledToggleEnabled = themeMode != AppThemeMode.LIGHT
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -119,7 +134,7 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // Theme Mode Segmented Picker
+            // Theme Mode Segmented Picker (System | Light | Dark)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.settings_theme_mode),
@@ -130,7 +145,6 @@ fun SettingsBottomSheet(
                     AppThemeMode.SYSTEM to R.string.theme_system,
                     AppThemeMode.LIGHT to R.string.theme_light,
                     AppThemeMode.DARK to R.string.theme_dark,
-                    AppThemeMode.AMOLED to R.string.theme_amoled,
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { index, (mode, labelRes) ->
@@ -139,24 +153,40 @@ fun SettingsBottomSheet(
                             onClick = { onThemeModeSelected(mode) },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
                             icon = {},
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = accentColor.copy(alpha = 0.20f),
+                                activeContentColor = MaterialTheme.colorScheme.onSurface,
+                                activeBorderColor = accentColor.copy(alpha = 0.70f),
+                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
                             modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}"),
                         ) {
                             Text(
                                 text = stringResource(labelRes),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }
                 }
             }
 
-            // Pure AMOLED Black toggle row
+            // Dedicated Pure AMOLED Black toggle (applied in Dark or System-Dark mode)
             SettingToggleRow(
                 title = stringResource(R.string.settings_amoled_title),
-                subtitle = stringResource(R.string.settings_amoled_subtitle),
-                checked = themeMode == AppThemeMode.AMOLED,
+                subtitle = stringResource(
+                    if (amoledToggleEnabled) {
+                        R.string.settings_amoled_subtitle
+                    } else {
+                        R.string.settings_amoled_light_note
+                    }
+                ),
+                checked = amoledBlack,
+                enabled = amoledToggleEnabled,
+                accentColor = accentColor,
                 onCheckedChange = onAmoledBlackToggled,
                 testTag = "amoled_black_switch",
             )
@@ -167,6 +197,8 @@ fun SettingsBottomSheet(
                     title = stringResource(R.string.settings_dynamic_color_title),
                     subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
                     checked = dynamicColor,
+                    enabled = true,
+                    accentColor = accentColor,
                     onCheckedChange = onDynamicColorToggled,
                     testTag = "dynamic_color_switch",
                 )
@@ -174,7 +206,7 @@ fun SettingsBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Custom Stream URL card
+            // Custom Stream URL card with live form validation
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
@@ -192,7 +224,7 @@ fun SettingsBottomSheet(
                         Icon(
                             imageVector = WaveFmIcons.StreamWaves,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = accentColor,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
@@ -218,7 +250,7 @@ fun SettingsBottomSheet(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            focusedBorderColor = accentColor,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         ),
                         textStyle = MaterialTheme.typography.bodyMedium,
@@ -229,12 +261,9 @@ fun SettingsBottomSheet(
 
                     OutlinedTextField(
                         value = customUrl,
-                        onValueChange = {
-                            customUrl = it
-                            if (urlError) urlError = false
-                        },
+                        onValueChange = { customUrl = it },
                         singleLine = true,
-                        isError = urlError,
+                        isError = showInlineUrlError,
                         placeholder = {
                             Text(
                                 text = stringResource(R.string.custom_stream_url_hint),
@@ -243,7 +272,7 @@ fun SettingsBottomSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
-                        supportingText = if (urlError) {
+                        supportingText = if (showInlineUrlError) {
                             {
                                 Text(
                                     text = stringResource(R.string.custom_stream_invalid_url),
@@ -255,10 +284,10 @@ fun SettingsBottomSheet(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            focusedBorderColor = accentColor,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         ),
-                        textStyle = MaterialTheme.typography.bodyMedium,
+                        textStyle = FrequencyMonoLabelStyle,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("custom_stream_url_input"),
@@ -266,18 +295,21 @@ fun SettingsBottomSheet(
 
                     FilledTonalButton(
                         onClick = {
-                            val accepted = onAddCustomStream(customName, customUrl)
-                            if (accepted) {
+                            if (onAddCustomStream(customName, customUrl)) {
                                 customName = ""
                                 customUrl = ""
-                                urlError = false
                                 onDismiss()
-                            } else {
-                                urlError = true
                             }
                         },
+                        enabled = canSubmitStream,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = accentColor,
+                            contentColor = onAccentColor,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                         modifier = Modifier
                             .align(Alignment.End)
                             .testTag("custom_stream_submit_button"),
@@ -308,7 +340,7 @@ fun SettingsBottomSheet(
                         Icon(
                             imageVector = WaveFmIcons.Headphones,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = accentColor,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
@@ -350,14 +382,19 @@ private fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean,
+    accentColor: Color,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
 ) {
+    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
             .clip(MaterialTheme.shapes.medium)
-            .clickable { onCheckedChange(!checked) },
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -388,7 +425,12 @@ private fun SettingToggleRow(
             }
             Switch(
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = onAccentColor,
+                    checkedTrackColor = accentColor,
+                ),
                 modifier = Modifier.testTag(testTag),
             )
         }
@@ -401,9 +443,11 @@ fun StationDirectorySheet(
     stations: List<RadioStation>,
     currentStationId: String?,
     favoriteStationIds: Set<String>,
+    favoriteCount: Int,
     selectedGenre: String?,
     searchQuery: String,
     isLoadingStations: Boolean,
+    accentColor: Color,
     onSelectGenre: (String?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onRefreshStations: () -> Unit,
@@ -412,6 +456,14 @@ fun StationDirectorySheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = accentColor.copy(alpha = 0.20f),
+        selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+        selectedLeadingIconColor = accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -461,7 +513,6 @@ fun StationDirectorySheet(
                 }
             }
 
-            // Subtle loading indicator while fetching live Indian stations
             if (isLoadingStations) {
                 LinearProgressIndicator(
                     modifier = Modifier
@@ -469,12 +520,11 @@ fun StationDirectorySheet(
                         .padding(horizontal = 20.dp, vertical = 4.dp)
                         .height(2.dp)
                         .testTag("directory_loading_indicator"),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = accentColor,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 )
             }
 
-            // Lightweight search bar for station name, city, or language
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChanged,
@@ -513,7 +563,7 @@ fun StationDirectorySheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    focusedBorderColor = accentColor,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                 ),
                 textStyle = MaterialTheme.typography.bodyMedium,
@@ -523,17 +573,18 @@ fun StationDirectorySheet(
                     .testTag("station_search_input"),
             )
 
-            // Indian listening category filter chips
+            // Filter chips: All -> Favorites (with heart + count) -> Indian Genres
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "all") {
+                    val isSelected = selectedGenre == null
                     FilterChip(
-                        selected = selectedGenre == null,
+                        selected = isSelected,
                         onClick = { onSelectGenre(null) },
                         label = { Text(stringResource(R.string.filter_all_genres)) },
-                        leadingIcon = if (selectedGenre == null) {
+                        leadingIcon = if (isSelected) {
                             {
                                 Icon(
                                     imageVector = Icons.Filled.Check,
@@ -542,14 +593,51 @@ fun StationDirectorySheet(
                                 )
                             }
                         } else null,
+                        colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
-                            selected = selectedGenre == null,
+                            selected = isSelected,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = accentColor.copy(alpha = 0.70f),
+                            selectedBorderWidth = 1.dp,
                         ),
                         modifier = Modifier.testTag("filter_chip_all"),
                     )
                 }
+
+                item(key = "favorites") {
+                    val isSelected = selectedGenre == StationRepository.FILTER_FAVORITES
+                    val favLabel = if (favoriteCount > 0) {
+                        stringResource(R.string.filter_favorites_count, favoriteCount)
+                    } else {
+                        stringResource(R.string.filter_favorites)
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            onSelectGenre(if (isSelected) null else StationRepository.FILTER_FAVORITES)
+                        },
+                        label = { Text(favLabel) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isSelected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = null,
+                                tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        colors = chipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = accentColor.copy(alpha = 0.70f),
+                            selectedBorderWidth = 1.dp,
+                        ),
+                        modifier = Modifier.testTag("filter_chip_favorites"),
+                    )
+                }
+
                 items(StationRepository.categories, key = { it }) { genre ->
                     val isSelected = selectedGenre == genre
                     FilterChip(
@@ -565,10 +653,13 @@ fun StationDirectorySheet(
                                 )
                             }
                         } else null,
+                        colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSelected,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = accentColor.copy(alpha = 0.70f),
+                            selectedBorderWidth = 1.dp,
                         ),
                         modifier = Modifier.testTag("filter_chip_${genre.lowercase()}"),
                     )
@@ -615,6 +706,7 @@ fun StationDirectorySheet(
                             station = station,
                             isCurrent = isCurrent,
                             isFavorite = isFavorite,
+                            accentColor = accentColor,
                             onClick = {
                                 onSelectStation(station)
                                 onDismiss()
@@ -633,9 +725,12 @@ private fun StationDirectoryRow(
     station: RadioStation,
     isCurrent: Boolean,
     isFavorite: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
+    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -644,14 +739,14 @@ private fun StationDirectoryRow(
             .testTag("station_row_${station.id}"),
         shape = MaterialTheme.shapes.medium,
         color = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            accentColor.copy(alpha = 0.14f)
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
         border = BorderStroke(
-            width = 1.dp,
+            width = if (isCurrent) 1.5.dp else 1.dp,
             color = if (isCurrent) {
-                MaterialTheme.colorScheme.primary
+                accentColor.copy(alpha = 0.78f)
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             },
@@ -666,7 +761,7 @@ private fun StationDirectoryRow(
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = if (isCurrent) {
-                    MaterialTheme.colorScheme.primary
+                    accentColor
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 },
@@ -675,7 +770,7 @@ private fun StationDirectoryRow(
                     text = station.frequencyLabel,
                     style = FrequencyMonoLabelStyle,
                     color = if (isCurrent) {
-                        MaterialTheme.colorScheme.onPrimary
+                        onAccentColor
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
@@ -686,15 +781,25 @@ private fun StationDirectoryRow(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isCurrent) {
+                        Canvas(modifier = Modifier.size(7.dp)) {
+                            drawCircle(color = accentColor)
+                        }
+                    }
+                    Text(
+                        text = station.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${station.genre} • ${station.location}",
+                    text = station.displaySubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -714,7 +819,7 @@ private fun StationDirectoryRow(
                         if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
                     ),
                     tint = if (isFavorite) {
-                        MaterialTheme.colorScheme.primary
+                        accentColor
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },

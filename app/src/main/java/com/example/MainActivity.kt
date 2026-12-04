@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
             val useDarkTheme = when (uiState.themeMode) {
                 AppThemeMode.SYSTEM -> systemDark
                 AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK, AppThemeMode.AMOLED -> true
+                AppThemeMode.DARK -> true
             }
 
             // Dynamically sync transparent edge-to-edge system bar icon contrast with active theme
@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
             WaveFmTheme(
                 themeMode = uiState.themeMode,
+                amoledBlack = uiState.amoledBlack,
                 dynamicColor = uiState.dynamicColor,
             ) {
                 WaveFmScreen(

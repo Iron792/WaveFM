@@ -329,7 +329,7 @@ object IndianRadioApiClient {
             return "$titleState, IN"
         }
 
-        return "India, IN"
+        return "India"
     }
 
     private fun formatLanguage(rawLanguage: String, tags: String, name: String): String {
