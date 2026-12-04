@@ -10,7 +10,8 @@ import com.ironic7.wavefm.audio.UnifiedRadioController
 import com.ironic7.wavefm.data.StationRepository
 import com.ironic7.wavefm.data.WaveFmPreferencesRepository
 import com.ironic7.wavefm.data.WaveFmUserPreferences
-import com.ironic7.wavefm.model.FmBandConfig
+import com.ironic7.wavefm.model.ImmutableList
+import com.ironic7.wavefm.model.ImmutableSet
 import com.ironic7.wavefm.model.RadioControllerState
 import com.ironic7.wavefm.model.RadioMode
 import com.ironic7.wavefm.model.RadioStation
@@ -22,7 +23,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,11 +41,9 @@ data class WaveFmUiState(
     val dynamicColor: Boolean = true,
     val volumeFraction: Float = 0.7f,
     val sleepTimerRemainingSeconds: Int? = null,
-    val allStations: List<RadioStation> = StationRepository.fallbackStations,
-    val filteredStations: List<RadioStation> = StationRepository.fallbackStations,
-    val favoriteStations: List<RadioStation> = emptyList(),
-    val favoriteStationIds: Set<String> = emptySet(),
-    val favoriteOfflineFrequencies: List<Float> = emptyList(),
+    val filteredStations: ImmutableList<RadioStation> = ImmutableList(StationRepository.fallbackStations),
+    val favoriteCount: Int = 0,
+    val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
     val isCurrentFavorite: Boolean = false,
     val isLoadingStations: Boolean = false,
     val showSettingsSheet: Boolean = false,
@@ -72,10 +74,16 @@ private data class UtilityUiState(
     val searchQuery: String = "",
 )
 
-private data class StationDataBundle(
-    val allStations: List<RadioStation>,
+private data class DirectoryFilterQuery(
+    val selectedGenre: String?,
+    val searchQuery: String,
+)
+
+private data class StationDirectorySnapshot(
+    val filteredStations: ImmutableList<RadioStation>,
+    val favoriteCount: Int,
+    val favoriteStationIds: ImmutableSet<String>,
     val isLoadingLive: Boolean,
-    val volumeFraction: Float,
 )
 
 class WaveFmViewModel(
@@ -88,26 +96,58 @@ class WaveFmViewModel(
     private val utilityState = MutableStateFlow(UtilityUiState())
     private var sleepTimerJob: Job? = null
 
-    private val stationDataFlow = combine(
+    private val directoryFilterQueryFlow = utilityState
+        .map { DirectoryFilterQuery(it.selectedGenreFilter, it.searchQuery) }
+        .distinctUntilChanged()
+
+    private val favoriteIdsFlow = preferencesRepository.preferencesFlow
+        .map { it.favoriteStationIds }
+        .distinctUntilChanged()
+
+    // Heavy station search/genre filtering runs off the Main thread and ONLY when directory inputs change —
+    // never on volume slider drags, frequency scrubs, or 1-second sleep timer ticks.
+    private val directorySnapshotFlow = combine(
         StationRepository.stationsFlow,
         StationRepository.isLoadingLive,
-        volumeMonitor.volumeFraction,
-    ) { allStations, isLoadingLive, volume ->
-        StationDataBundle(allStations, isLoadingLive, volume)
-    }
+        favoriteIdsFlow,
+        directoryFilterQueryFlow,
+    ) { allStations, isLoadingLive, favIds, query ->
+        val favoriteCount = allStations.count { it.id in favIds }
+        val trimmedQuery = query.searchQuery.trim()
+        val filtered = allStations.filter { station ->
+            val genreMatches = when (query.selectedGenre) {
+                null -> true
+                StationRepository.FILTER_FAVORITES -> station.id in favIds
+                else -> station.genre.equals(query.selectedGenre, ignoreCase = true)
+            }
+            val queryMatches = trimmedQuery.isEmpty() ||
+                station.name.contains(trimmedQuery, ignoreCase = true) ||
+                station.location.contains(trimmedQuery, ignoreCase = true) ||
+                station.language.contains(trimmedQuery, ignoreCase = true) ||
+                station.genre.contains(trimmedQuery, ignoreCase = true) ||
+                station.frequencyLabel.contains(trimmedQuery, ignoreCase = true)
+            genreMatches && queryMatches
+        }
+        StationDirectorySnapshot(
+            filteredStations = ImmutableList(filtered),
+            favoriteCount = favoriteCount,
+            favoriteStationIds = ImmutableSet(favIds),
+            isLoadingLive = isLoadingLive,
+        )
+    }.flowOn(Dispatchers.Default)
 
     val uiState: StateFlow<WaveFmUiState> = combine(
         radioController.state,
         preferencesRepository.preferencesFlow,
-        stationDataFlow,
+        directorySnapshotFlow,
+        volumeMonitor.volumeFraction,
         utilityState,
-    ) { radioState, prefs, dataBundle, utility ->
+    ) { radioState, prefs, directory, volumeFraction, utility ->
         buildUiState(
             radioState = radioState,
             prefs = prefs,
-            allStations = dataBundle.allStations,
-            isLoadingLive = dataBundle.isLoadingLive,
-            volumeFraction = dataBundle.volumeFraction,
+            directory = directory,
+            volumeFraction = volumeFraction,
             utility = utility,
         )
     }.stateIn(
@@ -116,12 +156,11 @@ class WaveFmViewModel(
         initialValue = WaveFmUiState(
             radio = radioController.state.value,
             volumeFraction = volumeMonitor.volumeFraction.value,
-            allStations = StationRepository.stations,
-            filteredStations = StationRepository.stations,
-            favoriteStations = StationRepository.stations.filter {
+            filteredStations = ImmutableList(StationRepository.stations),
+            favoriteCount = StationRepository.stations.count {
                 it.id in StationRepository.defaultFavoriteIds
             },
-            favoriteStationIds = StationRepository.defaultFavoriteIds,
+            favoriteStationIds = ImmutableSet(StationRepository.defaultFavoriteIds),
             isCurrentFavorite = true,
         ),
     )
@@ -374,36 +413,13 @@ class WaveFmViewModel(
     private fun buildUiState(
         radioState: RadioControllerState,
         prefs: WaveFmUserPreferences,
-        allStations: List<RadioStation>,
-        isLoadingLive: Boolean,
+        directory: StationDirectorySnapshot,
         volumeFraction: Float,
         utility: UtilityUiState,
     ): WaveFmUiState {
-        val favoriteStations = allStations.filter { it.id in prefs.favoriteStationIds }
-        val trimmedQuery = utility.searchQuery.trim()
-        val filteredStations = allStations.filter { station ->
-            val genreMatches = when (utility.selectedGenreFilter) {
-                null -> true
-                StationRepository.FILTER_FAVORITES -> station.id in prefs.favoriteStationIds
-                else -> station.genre.equals(utility.selectedGenreFilter, ignoreCase = true)
-            }
-            val queryMatches = trimmedQuery.isEmpty() ||
-                station.name.contains(trimmedQuery, ignoreCase = true) ||
-                station.location.contains(trimmedQuery, ignoreCase = true) ||
-                station.language.contains(trimmedQuery, ignoreCase = true) ||
-                station.genre.contains(trimmedQuery, ignoreCase = true) ||
-                station.frequencyLabel.contains(trimmedQuery, ignoreCase = true)
-            genreMatches && queryMatches
-        }
-
-        val offlinePresetFloats = prefs.favoriteOfflineFrequencies
-            .mapNotNull { it.toFloatOrNull() }
-            .map { FmBandConfig.snapFrequency(it) }
-            .sorted()
-
         val isCurrentFavorite = if (radioState.mode == RadioMode.ONLINE) {
             val stationId = radioState.currentStation?.id
-            stationId != null && stationId in prefs.favoriteStationIds
+            stationId != null && stationId in directory.favoriteStationIds
         } else {
             radioState.formattedFrequency in prefs.favoriteOfflineFrequencies
         }
@@ -415,13 +431,11 @@ class WaveFmViewModel(
             dynamicColor = prefs.dynamicColor,
             volumeFraction = volumeFraction,
             sleepTimerRemainingSeconds = utility.sleepTimerRemainingSeconds,
-            allStations = allStations,
-            filteredStations = filteredStations,
-            favoriteStations = favoriteStations,
-            favoriteStationIds = prefs.favoriteStationIds,
-            favoriteOfflineFrequencies = offlinePresetFloats,
+            filteredStations = directory.filteredStations,
+            favoriteCount = directory.favoriteCount,
+            favoriteStationIds = directory.favoriteStationIds,
             isCurrentFavorite = isCurrentFavorite,
-            isLoadingStations = isLoadingLive,
+            isLoadingStations = directory.isLoadingLive,
             showSettingsSheet = utility.showSettingsSheet,
             showStationsSheet = utility.showStationsSheet,
             showSleepTimerSheet = utility.showSleepTimerSheet,

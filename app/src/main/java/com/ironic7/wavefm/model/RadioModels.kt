@@ -4,6 +4,18 @@ import androidx.compose.runtime.Immutable
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Zero-dependency @Immutable wrappers so Compose treats collection fields
+ * in UI state as strongly stable and skips unnecessary recompositions.
+ */
+@Immutable
+data class ImmutableList<T>(val items: List<T> = emptyList())
+
+@Immutable
+data class ImmutableSet<T>(val items: Set<T> = emptySet()) {
+    operator fun contains(element: T): Boolean = element in items
+}
+
 enum class RadioMode {
     ONLINE,
     OFFLINE,

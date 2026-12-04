@@ -42,7 +42,7 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
+      isCrunchPngs = true
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -73,6 +73,14 @@ android {
         "/META-INF/DEPENDENCIES",
         "/META-INF/LICENSE*",
         "/META-INF/NOTICE*",
+        "/META-INF/CHANGES",
+        "/META-INF/README*",
+        "/META-INF/*.md",
+        "/META-INF/*.txt",
+        "/META-INF/com.android.tools/**",
+        "/META-INF/proguard/**",
+        "/META-INF/maven/**",
+        "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",
       )
     }

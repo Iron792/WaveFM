@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ironic7.wavefm.R
 import com.ironic7.wavefm.data.StationRepository
+import com.ironic7.wavefm.model.ImmutableList
+import com.ironic7.wavefm.model.ImmutableSet
 import com.ironic7.wavefm.model.OfflineHardwareStatus
 import com.ironic7.wavefm.model.RadioStation
 import com.ironic7.wavefm.ui.WaveFmViewModel
@@ -141,11 +143,13 @@ fun SettingsBottomSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val modes = listOf(
-                    AppThemeMode.SYSTEM to R.string.theme_system,
-                    AppThemeMode.LIGHT to R.string.theme_light,
-                    AppThemeMode.DARK to R.string.theme_dark,
-                )
+                val modes = remember {
+                    listOf(
+                        AppThemeMode.SYSTEM to R.string.theme_system,
+                        AppThemeMode.LIGHT to R.string.theme_light,
+                        AppThemeMode.DARK to R.string.theme_dark,
+                    )
+                }
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { index, (mode, labelRes) ->
                         SegmentedButton(
@@ -440,9 +444,9 @@ private fun SettingToggleRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StationDirectorySheet(
-    stations: List<RadioStation>,
+    stations: ImmutableList<RadioStation>,
     currentStationId: String?,
-    favoriteStationIds: Set<String>,
+    favoriteStationIds: ImmutableSet<String>,
     favoriteCount: Int,
     selectedGenre: String?,
     searchQuery: String,
@@ -578,7 +582,7 @@ fun StationDirectorySheet(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "all") {
+                item(key = "all", contentType = "filter_chip") {
                     val isSelected = selectedGenre == null
                     FilterChip(
                         selected = isSelected,
@@ -605,7 +609,7 @@ fun StationDirectorySheet(
                     )
                 }
 
-                item(key = "favorites") {
+                item(key = "favorites", contentType = "filter_chip_fav") {
                     val isSelected = selectedGenre == StationRepository.FILTER_FAVORITES
                     val favLabel = if (favoriteCount > 0) {
                         stringResource(R.string.filter_favorites_count, favoriteCount)
@@ -638,7 +642,11 @@ fun StationDirectorySheet(
                     )
                 }
 
-                items(StationRepository.categories, key = { it }) { genre ->
+                items(
+                    items = StationRepository.categories,
+                    key = { it },
+                    contentType = { "filter_chip" },
+                ) { genre ->
                     val isSelected = selectedGenre == genre
                     FilterChip(
                         selected = isSelected,
@@ -666,7 +674,7 @@ fun StationDirectorySheet(
                 }
             }
 
-            if (stations.isEmpty()) {
+            if (stations.items.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -699,19 +707,29 @@ fun StationDirectorySheet(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(stations, key = { it.id }) { station ->
+                    items(
+                        items = stations.items,
+                        key = { it.id },
+                        contentType = { "station_row" },
+                    ) { station ->
                         val isCurrent = station.id == currentStationId
                         val isFavorite = station.id in favoriteStationIds
+                        val onRowClick = remember(station.id, onSelectStation, onDismiss) {
+                            {
+                                onSelectStation(station)
+                                onDismiss()
+                            }
+                        }
+                        val onRowFavorite = remember(station.id, onToggleFavorite) {
+                            { onToggleFavorite(station.id) }
+                        }
                         StationDirectoryRow(
                             station = station,
                             isCurrent = isCurrent,
                             isFavorite = isFavorite,
                             accentColor = accentColor,
-                            onClick = {
-                                onSelectStation(station)
-                                onDismiss()
-                            },
-                            onToggleFavorite = { onToggleFavorite(station.id) },
+                            onClick = onRowClick,
+                            onToggleFavorite = onRowFavorite,
                         )
                     }
                 }

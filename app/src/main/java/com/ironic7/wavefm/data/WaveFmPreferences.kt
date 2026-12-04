@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.compose.runtime.Immutable
 import com.ironic7.wavefm.model.FmBandConfig
 import com.ironic7.wavefm.model.RadioMode
 import com.ironic7.wavefm.ui.theme.AppThemeMode
@@ -19,6 +20,7 @@ private val Context.waveFmDataStore: DataStore<Preferences> by preferencesDataSt
     name = "wavefm_preferences"
 )
 
+@Immutable
 data class WaveFmUserPreferences(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val amoledBlack: Boolean = true,

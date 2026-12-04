@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
@@ -28,11 +29,61 @@ data class GenrePalette(
 
 /**
  * Generates crisp, zero-bloat square notification artwork using Android Canvas
- * and provides matching ambient palettes per Indian radio genre for the Compose UI.
+ * with pre-allocated reusable Paint/RectF buffers and WebP encoding to minimize
+ * GC allocations and MediaSession Binder IPC payload size.
  */
 object StationArtworkGenerator {
 
+    private const val ARTWORK_SIZE_PX = 384
     private val artworkCache = LruCache<String, ByteArray>(12)
+    private val drawLock = Any()
+
+    // Pre-allocated Paint/RectF/Typeface objects reused across artwork cache misses (zero per-call Paint GC)
+    private val boldMonoTypeface: Typeface by lazy {
+        Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    private val bgPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val arcPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+    }
+    private val badgeBgPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x33FFFFFF
+        }
+    }
+    private val badgeTextPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 22f
+            typeface = boldMonoTypeface
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.14f
+        }
+    }
+    private val freqPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            textSize = 104f
+            typeface = boldMonoTypeface
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    private val unitPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 26f
+            typeface = boldMonoTypeface
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.18f
+        }
+    }
+    private val tickPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+        }
+    }
+    private val badgeRect by lazy { RectF() }
 
     private val bollywoodPalette = GenrePalette(
         gradientStartArgb = 0xFF7B1F38.toInt(),
@@ -144,98 +195,79 @@ object StationArtworkGenerator {
         val cacheKey = "${frequencyLabel}_${genre.lowercase(Locale.US)}"
         artworkCache.get(cacheKey)?.let { return it }
 
-        val size = 384
-        val bitmap = createBitmap(size, size)
-        val canvas = Canvas(bitmap)
-        val palette = paletteForGenre(genre)
+        val bytes = synchronized(drawLock) {
+            artworkCache.get(cacheKey)?.let { return it }
 
-        // Rich tonal gradient background so Android MediaStyle extracts a vibrant palette
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f,
-                0f,
-                size.toFloat(),
-                size.toFloat(),
-                palette.gradientStartArgb,
-                palette.gradientEndArgb,
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+            val size = ARTWORK_SIZE_PX
+            val sizeF = size.toFloat()
+            val bitmap = createBitmap(size, size)
+            try {
+                val canvas = Canvas(bitmap)
+                val palette = paletteForGenre(genre)
 
-        // Subtle concentric acoustic wave arcs
-        val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = palette.accentArgb
-            alpha = 42
-            strokeWidth = 3f
-        }
-        val cx = size / 2f
-        val cy = size * 0.44f
-        canvas.drawCircle(cx, cy, 118f, arcPaint)
-        arcPaint.alpha = 26
-        canvas.drawCircle(cx, cy, 158f, arcPaint)
+                // Rich tonal gradient background so Android MediaStyle extracts a vibrant palette
+                bgPaint.shader = LinearGradient(
+                    0f,
+                    0f,
+                    sizeF,
+                    sizeF,
+                    palette.gradientStartArgb,
+                    palette.gradientEndArgb,
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, sizeF, sizeF, bgPaint)
 
-        // Genre pill badge at top
-        val genreText = genre.uppercase(Locale.US)
-        val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.accentArgb
-            textSize = 22f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            letterSpacing = 0.14f
-        }
-        val badgeWidth = badgeTextPaint.measureText(genreText) + 42f
-        val badgeRect = RectF(cx - badgeWidth / 2f, 44f, cx + badgeWidth / 2f, 84f)
-        val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x33FFFFFF
-        }
-        canvas.drawRoundRect(badgeRect, 20f, 20f, badgeBgPaint)
-        canvas.drawText(genreText, cx, 71f, badgeTextPaint)
+                // Subtle concentric acoustic wave arcs
+                val cx = sizeF / 2f
+                val cy = sizeF * 0.44f
+                arcPaint.color = palette.accentArgb
+                arcPaint.alpha = 42
+                canvas.drawCircle(cx, cy, 118f, arcPaint)
+                arcPaint.alpha = 26
+                canvas.drawCircle(cx, cy, 158f, arcPaint)
 
-        // Bold tabular frequency numeral centerpiece (e.g., "98.3")
-        val freqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            textSize = 104f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(frequencyLabel, cx, cy + 36f, freqPaint)
+                // Genre pill badge at top
+                val genreText = genre.uppercase(Locale.US)
+                badgeTextPaint.color = palette.accentArgb
+                val badgeWidth = badgeTextPaint.measureText(genreText) + 42f
+                badgeRect.set(cx - badgeWidth / 2f, 44f, cx + badgeWidth / 2f, 84f)
+                canvas.drawRoundRect(badgeRect, 20f, 20f, badgeBgPaint)
+                canvas.drawText(genreText, cx, 71f, badgeTextPaint)
 
-        // MHz unit caption
-        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.accentArgb
-            textSize = 26f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            letterSpacing = 0.18f
-        }
-        canvas.drawText("FM • MHz", cx, cy + 78f, unitPaint)
+                // Bold tabular frequency numeral centerpiece (e.g., "98.3")
+                canvas.drawText(frequencyLabel, cx, cy + 36f, freqPaint)
 
-        // Subtle FM scale tick bars along bottom edge
-        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55FFFFFF
-            strokeWidth = 3f
-            strokeCap = Paint.Cap.ROUND
-        }
-        val startX = 48f
-        val endX = size - 48f
-        val tickCount = 21
-        val stepX = (endX - startX) / (tickCount - 1)
-        val baseY = size - 44f
-        for (i in 0 until tickCount) {
-            val x = startX + i * stepX
-            val isMajor = i % 5 == 0
-            val h = if (isMajor) 24f else 12f
-            tickPaint.color = if (i == tickCount / 2) palette.accentArgb else 0x55FFFFFF
-            tickPaint.strokeWidth = if (i == tickCount / 2) 5f else 2.5f
-            canvas.drawLine(x, baseY - h, x, baseY, tickPaint)
-        }
+                // MHz unit caption
+                unitPaint.color = palette.accentArgb
+                canvas.drawText("FM • MHz", cx, cy + 78f, unitPaint)
 
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        bitmap.recycle()
-        val bytes = stream.toByteArray()
+                // Subtle FM scale tick bars along bottom edge
+                val startX = 48f
+                val endX = sizeF - 48f
+                val tickCount = 21
+                val stepX = (endX - startX) / (tickCount - 1)
+                val baseY = sizeF - 44f
+                for (i in 0 until tickCount) {
+                    val x = startX + i * stepX
+                    val isMajor = i % 5 == 0
+                    val h = if (isMajor) 24f else 12f
+                    tickPaint.color = if (i == tickCount / 2) palette.accentArgb else 0x55FFFFFF
+                    tickPaint.strokeWidth = if (i == tickCount / 2) 5f else 2.5f
+                    canvas.drawLine(x, baseY - h, x, baseY, tickPaint)
+                }
+
+                val stream = ByteArrayOutputStream(8_192)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 90, stream)
+                } else {
+                    @Suppress("DEPRECATION")
+                    bitmap.compress(Bitmap.CompressFormat.WEBP, 90, stream)
+                }
+                stream.toByteArray()
+            } finally {
+                bitmap.recycle()
+            }
+        }
         artworkCache.put(cacheKey, bytes)
         return bytes
     }

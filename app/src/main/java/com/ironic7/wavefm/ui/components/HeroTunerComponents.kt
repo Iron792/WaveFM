@@ -40,13 +40,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -102,12 +105,12 @@ fun HeroTunerCard(
         lightCardBase
     }
 
-    val animatedCardTop by animateColorAsState(
+    val animatedCardTopState = animateColorAsState(
         targetValue = targetCardTop,
         animationSpec = tween(420),
         label = "heroCardTop",
     )
-    val animatedCardBottom by animateColorAsState(
+    val animatedCardBottomState = animateColorAsState(
         targetValue = targetCardBottom,
         animationSpec = tween(420),
         label = "heroCardBottom",
@@ -158,11 +161,31 @@ fun HeroTunerCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(HeroCardShape)
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(animatedCardTop, animatedCardBottom),
-                ),
-            )
+            .drawBehind {
+                // Deferred Draw-phase gradient & acoustic rings: zero recomposition while colors animate
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            animatedCardTopState.value,
+                            animatedCardBottomState.value,
+                        ),
+                    ),
+                )
+                val center = Offset(size.width * 0.5f, size.height * 0.45f)
+                val baseRadius = size.minDimension * 0.34f
+                drawCircle(
+                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.10f else 0.12f),
+                    radius = baseRadius,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+                drawCircle(
+                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.06f else 0.07f),
+                    radius = baseRadius * 1.38f,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
             .border(
                 width = 1.dp,
                 color = cardBorderColor,
@@ -170,23 +193,6 @@ fun HeroTunerCard(
             )
             .testTag("hero_tuner_card"),
     ) {
-        // Subtle ambient acoustic rings behind the frequency readout
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width * 0.5f, size.height * 0.45f)
-            val baseRadius = size.minDimension * 0.34f
-            drawCircle(
-                color = animatedAccent.copy(alpha = if (isDarkSurface) 0.10f else 0.12f),
-                radius = baseRadius,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx()),
-            )
-            drawCircle(
-                color = animatedAccent.copy(alpha = if (isDarkSurface) 0.06f else 0.07f),
-                radius = baseRadius * 1.38f,
-                center = center,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        }
 
         Column(
             modifier = Modifier
@@ -471,9 +477,11 @@ private fun HeroWaveDialGraphic(
 ) {
     val neutralBarBase = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onSurface
 
-    val phase = if (isPlaying) {
+    // Keep animated phase in State<Float> and read strictly inside Canvas (Draw phase)
+    // so 60/90/120/144Hz playback animation triggers ZERO Compose recompositions per frame.
+    val phaseState: State<Float> = if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "wave_phase")
-        val animated by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -482,12 +490,12 @@ private fun HeroWaveDialGraphic(
             ),
             label = "phase",
         )
-        animated
     } else {
-        0f
+        remember { mutableFloatStateOf(0f) }
     }
 
     Canvas(modifier = modifier) {
+        val phase = phaseState.value
         val barCount = 35
         val spacing = size.width / (barCount - 1)
         val barWidth = 2.4.dp.toPx()

@@ -62,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -143,24 +144,32 @@ fun WaveFmScreen(
         onResult = { /* Playback proceeds regardless; media notification appears when granted */ },
     )
 
-    val triggerPlayPauseWithPermissionCheck: () -> Unit = {
-        val radio = uiState.radio
-        if (radio.mode == RadioMode.ONLINE && !radio.isPlaying && !askedNotificationPermission &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        ) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                askedNotificationPermission = true
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        onTogglePlayPause()
-    }
-
     val radio = uiState.radio
+    val triggerPlayPauseWithPermissionCheck = remember(
+        context,
+        radio.mode,
+        radio.isPlaying,
+        askedNotificationPermission,
+        onTogglePlayPause,
+    ) {
+        {
+            if (radio.mode == RadioMode.ONLINE && !radio.isPlaying && !askedNotificationPermission &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    askedNotificationPermission = true
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            onTogglePlayPause()
+        }
+    }
+    val onSwitchToOnline = remember(onModeSelected) { { onModeSelected(RadioMode.ONLINE) } }
+
     val palette = remember(radio.currentStation?.genre, radio.mode) {
         StationArtworkGenerator.paletteForGenre(
             genre = radio.currentStation?.genre,
@@ -192,42 +201,46 @@ fun WaveFmScreen(
     val targetTopAmbient = if (isDarkSurface) {
         palette.ambientTopColor
     } else {
-        activeAccent.copy(alpha = 0.14f).compositeOver(surfaceBase)
+        targetAccent.copy(alpha = 0.14f).compositeOver(surfaceBase)
     }
-    val animatedAmbientTop by animateColorAsState(
+    // Deferred Draw-phase color state: ambient backdrop animates at 120/144Hz without recomposing Scaffold
+    val animatedAmbientTopState = animateColorAsState(
         targetValue = targetTopAmbient,
         animationSpec = tween(durationMillis = 480),
         label = "ambientTop",
     )
-    val animatedAmbientMid = if (isDarkSurface) {
-        animatedAmbientTop.copy(alpha = 0.22f).compositeOver(surfaceBase)
-    } else {
-        activeAccent.copy(alpha = 0.04f).compositeOver(surfaceBase)
-    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(surfaceBase)
-            .background(
-                brush = Brush.verticalGradient(
-                    colorStops = if (isDarkSurface) {
-                        arrayOf(
-                            0.0f to animatedAmbientTop,
-                            0.44f to animatedAmbientMid,
-                            0.68f to surfaceBase,
-                            1.0f to surfaceBase,
-                        )
-                    } else {
-                        arrayOf(
-                            0.0f to animatedAmbientTop,
-                            0.30f to animatedAmbientMid,
-                            0.52f to surfaceBase,
-                            1.0f to surfaceBase,
-                        )
-                    },
-                ),
-            ),
+            .drawBehind {
+                val topColor = animatedAmbientTopState.value
+                val midColor = if (isDarkSurface) {
+                    topColor.copy(alpha = 0.22f).compositeOver(surfaceBase)
+                } else {
+                    topColor.copy(alpha = 0.28f).compositeOver(surfaceBase)
+                }
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = if (isDarkSurface) {
+                            arrayOf(
+                                0.0f to topColor,
+                                0.44f to midColor,
+                                0.68f to surfaceBase,
+                                1.0f to surfaceBase,
+                            )
+                        } else {
+                            arrayOf(
+                                0.0f to topColor,
+                                0.30f to midColor,
+                                0.52f to surfaceBase,
+                                1.0f to surfaceBase,
+                            )
+                        },
+                    ),
+                )
+            },
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -283,7 +296,7 @@ fun WaveFmScreen(
                         palette = palette,
                         activeAccent = activeAccent,
                         isDarkSurface = isDarkSurface,
-                        onSwitchToOnline = { onModeSelected(RadioMode.ONLINE) },
+                        onSwitchToOnline = onSwitchToOnline,
                         onRetryStream = onRetryStream,
                         modifier = cardModifier,
                     )
@@ -392,7 +405,7 @@ fun WaveFmScreen(
             stations = uiState.filteredStations,
             currentStationId = radio.currentStation?.id,
             favoriteStationIds = uiState.favoriteStationIds,
-            favoriteCount = uiState.favoriteStations.size,
+            favoriteCount = uiState.favoriteCount,
             selectedGenre = uiState.selectedGenreFilter,
             searchQuery = uiState.searchQuery,
             isLoadingStations = uiState.isLoadingStations,
@@ -574,7 +587,8 @@ private fun PlayerTransportRow(
 
     val playInteractionSource = remember { MutableInteractionSource() }
     val isPlayPressed by playInteractionSource.collectIsPressedAsState()
-    val playScale by animateFloatAsState(
+    // Deferred graphicsLayer state read: press spring runs on RenderThread with zero recomposition
+    val playScaleState = animateFloatAsState(
         targetValue = if (isPlayPressed) 0.91f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -644,8 +658,9 @@ private fun PlayerTransportRow(
             modifier = Modifier
                 .size(72.dp)
                 .graphicsLayer {
-                    scaleX = playScale
-                    scaleY = playScale
+                    val s = playScaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
                 .testTag("play_pause_button"),
         ) {

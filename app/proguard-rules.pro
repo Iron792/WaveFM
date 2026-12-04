@@ -1,23 +1,27 @@
-# WaveFM R8 / ProGuard optimization rules
+# WaveFM R8 Full Mode / ProGuard optimization rules
+#
+# Media3 ships its own consumer ProGuard rules inside its AARs.
+# Avoid blanket `-keep class androidx.media3.*.** { *; }` rules so R8 Full Mode
+# can aggressively tree-shake unused video, subtitle, DRM, DASH, and RTSP code.
 
-# Keep MediaSessionService entry point and audio engine classes referenced via manifest/reflection
+# Keep manifest entry points
 -keep class com.ironic7.wavefm.audio.WaveFmPlaybackService { *; }
 -keep class com.ironic7.wavefm.MainActivity { *; }
 
-# Keep Media3 ExoPlayer, Session, HLS, Extractors, and DataSources instantiated via reflection
--keep class androidx.media3.common.** { *; }
--keep class androidx.media3.exoplayer.** { *; }
--keep class androidx.media3.session.** { *; }
--keep class androidx.media3.datasource.** { *; }
--keep class androidx.media3.extractor.** { *; }
--keepclassmembers class * implements androidx.media3.common.Player$Listener { *; }
+# Keep Media3 HLS MediaSource factory constructor invoked reflectively by DefaultMediaSourceFactory
+-keepclassmembers class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {
+    public <init>(androidx.media3.datasource.DataSource$Factory);
+}
+-keepclassmembers class * implements androidx.media3.common.Player$Listener {
+    *;
+}
 -dontwarn androidx.media3.**
 
-# Kotlin Coroutines
+# Kotlin Coroutines service loader names
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 
-# Strip verbose debug logging in release builds for smaller APK and faster startup
+# Strip verbose debug/info logging in release builds for smaller DEX and faster startup
 -assumenosideeffects class android.util.Log {
     public static int d(...);
     public static int v(...);
