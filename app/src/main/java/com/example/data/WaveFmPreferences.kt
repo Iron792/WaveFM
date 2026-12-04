@@ -20,7 +20,7 @@ private val Context.waveFmDataStore: DataStore<Preferences> by preferencesDataSt
 )
 
 data class WaveFmUserPreferences(
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
     val dynamicColor: Boolean = true,
     val favoriteStationIds: Set<String> = StationRepository.defaultFavoriteIds,
     val favoriteOfflineFrequencies: Set<String> = emptySet(),
@@ -42,8 +42,8 @@ class WaveFmPreferencesRepository(private val context: Context) {
 
     val preferencesFlow: Flow<WaveFmUserPreferences> = context.waveFmDataStore.data.map { prefs ->
         val themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
-            runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
-        } ?: AppThemeMode.SYSTEM
+            runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.AMOLED)
+        } ?: AppThemeMode.AMOLED
 
         val dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true
 

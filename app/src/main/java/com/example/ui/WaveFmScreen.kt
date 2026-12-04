@@ -6,35 +6,28 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -42,29 +35,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,43 +57,47 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.model.FmBandConfig
-import com.example.model.FmStatusReason
-import com.example.model.PlaybackState
+import com.example.audio.StationArtworkGenerator
 import com.example.model.RadioMode
 import com.example.model.RadioStation
-import com.example.ui.components.FrequencyDial
+import com.example.ui.components.HeroTunerCard
+import com.example.ui.components.InlineVolumeSlider
 import com.example.ui.components.SettingsBottomSheet
+import com.example.ui.components.SleekFrequencySlider
+import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.StationDirectorySheet
+import com.example.ui.components.StreamInfoBottomSheet
 import com.example.ui.icons.WaveFmIcons
 import com.example.ui.theme.AppThemeMode
-import com.example.ui.theme.FrequencyDisplayStyle
 import com.example.ui.theme.FrequencyMonoLabelStyle
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaveFmScreen(
     uiState: WaveFmUiState,
+    onToggleMode: () -> Unit,
     onModeSelected: (RadioMode) -> Unit,
     onFrequencyScrub: (Float) -> Unit,
     onFrequencyCommit: (Float) -> Unit,
-    onStepFrequency: (Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPreviousOrSeekDown: () -> Unit,
     onNextOrSeekUp: () -> Unit,
+    onShuffleStation: () -> Unit,
+    onVolumeChanged: (Float) -> Unit,
+    onSetSleepTimer: (Int) -> Unit,
+    onAddCustomStream: (String, String) -> Boolean,
     onSelectStation: (RadioStation) -> Unit,
-    onSelectOfflinePreset: (Float) -> Unit,
     onToggleCurrentFavorite: () -> Unit,
     onToggleStationFavorite: (String) -> Unit,
     onRetryStream: () -> Unit,
@@ -121,6 +108,10 @@ fun WaveFmScreen(
     onDismissSettingsSheet: () -> Unit,
     onOpenStationsSheet: () -> Unit,
     onDismissStationsSheet: () -> Unit,
+    onOpenSleepTimerSheet: () -> Unit,
+    onDismissSleepTimerSheet: () -> Unit,
+    onOpenStreamInfoSheet: () -> Unit,
+    onDismissStreamInfoSheet: () -> Unit,
     onSelectGenreFilter: (String?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onRefreshStations: () -> Unit,
@@ -141,7 +132,7 @@ fun WaveFmScreen(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { /* Playback proceeds regardless; notification appears when granted */ },
+        onResult = { /* Playback proceeds regardless; media notification appears when granted */ },
     )
 
     val triggerPlayPauseWithPermissionCheck: () -> Unit = {
@@ -161,119 +152,186 @@ fun WaveFmScreen(
         onTogglePlayPause()
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = WaveFmIcons.RadioAntenna,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onOpenStationsSheet,
-                        modifier = Modifier.testTag("open_stations_button"),
-                    ) {
-                        Icon(
-                            imageVector = WaveFmIcons.StationList,
-                            contentDescription = stringResource(R.string.cd_all_stations),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenSettingsSheet,
-                        modifier = Modifier.testTag("open_settings_button"),
-                    ) {
-                        Icon(
-                            imageVector = WaveFmIcons.TuneSliders,
-                            contentDescription = stringResource(R.string.cd_settings),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background,
+    val radio = uiState.radio
+    val palette = remember(radio.currentStation?.genre, radio.mode) {
+        StationArtworkGenerator.paletteForGenre(
+            genre = radio.currentStation?.genre,
+            isOfflineFm = radio.mode == RadioMode.OFFLINE,
+        )
+    }
+
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bottomBackground = if (isDarkSurface && uiState.themeMode == AppThemeMode.AMOLED) {
+        Color.Black
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+    val targetTopAmbient = if (isDarkSurface) {
+        palette.ambientTopColor
+    } else {
+        palette.accentColor.copy(alpha = 0.16f)
+    }
+    val animatedAmbientTop by animateColorAsState(
+        targetValue = targetTopAmbient,
+        animationSpec = tween(durationMillis = 480),
+        label = "ambientTop",
+    )
+    val animatedAccent by animateColorAsState(
+        targetValue = palette.accentColor,
+        animationSpec = tween(durationMillis = 420),
+        label = "screenAccent",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to animatedAmbientTop,
+                        0.44f to animatedAmbientTop.copy(alpha = if (isDarkSurface) 0.22f else 0.05f),
+                        0.68f to bottomBackground,
+                        1.0f to bottomBackground,
+                    ),
                 ),
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
+            ),
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding(),
+                )
+            },
+        ) { _ ->
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                // 1. Mode Switcher (Online vs Offline FM)
-                ModeSwitcherRow(
-                    selectedMode = uiState.radio.mode,
-                    onModeSelected = onModeSelected,
-                )
+                val isCompactHeight = maxHeight < 640.dp
+                val columnModifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 520.dp)
+                    .then(if (isCompactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
 
-                // 2. Main Precision Tuner Console
-                TunerConsoleCard(
-                    uiState = uiState,
-                    onFrequencyScrub = onFrequencyScrub,
-                    onFrequencyCommit = onFrequencyCommit,
-                    onStepDown = { onStepFrequency(-1) },
-                    onStepUp = { onStepFrequency(1) },
-                    onSwitchToOnline = { onModeSelected(RadioMode.ONLINE) },
-                    onRetryStream = onRetryStream,
-                )
+                Column(
+                    modifier = columnModifier,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Minimal top header bar
+                    PlayerTopHeader(
+                        formattedSleepTimer = uiState.formattedSleepTimer,
+                        accentColor = animatedAccent,
+                        isDarkSurface = isDarkSurface,
+                        onOpenSleepTimer = onOpenSleepTimerSheet,
+                    )
 
-                // 3. Flat Tonal Playback Controls
-                PlaybackControlBar(
-                    mode = uiState.radio.mode,
-                    isPlaying = uiState.radio.isPlaying,
-                    isBuffering = uiState.radio.isBuffering,
-                    isFavorite = uiState.isCurrentFavorite,
-                    onToggleFavorite = onToggleCurrentFavorite,
-                    onPreviousOrSeekDown = onPreviousOrSeekDown,
-                    onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
-                    onNextOrSeekUp = onNextOrSeekUp,
-                    onOpenStations = onOpenStationsSheet,
-                )
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                // 4. Saved Presets / Favorites Strip
-                SavedPresetsSection(
-                    mode = uiState.radio.mode,
-                    currentFrequencyLabel = uiState.radio.formattedFrequency,
-                    currentStationId = uiState.radio.currentStation?.id,
-                    favoriteStations = uiState.favoriteStations,
-                    favoriteOfflineFrequencies = uiState.favoriteOfflineFrequencies,
-                    onSelectStation = onSelectStation,
-                    onSelectOfflinePreset = onSelectOfflinePreset,
-                    onBrowseAll = onOpenStationsSheet,
-                )
+                    // 1. Hero Tuner Card
+                    val cardModifier = if (isCompactHeight) {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(236.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = true)
+                    }
+                    HeroTunerCard(
+                        radio = radio,
+                        palette = palette,
+                        onSwitchToOnline = { onModeSelected(RadioMode.ONLINE) },
+                        onRetryStream = onRetryStream,
+                        modifier = cardModifier,
+                    )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // 2. Sleek Thin Frequency Tuner Slider (87.5 .. 108.0 MHz)
+                    SleekFrequencySlider(
+                        frequencyMhz = radio.frequencyMhz,
+                        accentColor = animatedAccent,
+                        isDarkSurface = isDarkSurface,
+                        onScrub = onFrequencyScrub,
+                        onCommit = onFrequencyCommit,
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // 3. Centered Station Title & Live ICY / Genre Subtitle
+                    CenteredStationInfo(
+                        radio = radio,
+                        isDarkSurface = isDarkSurface,
+                    )
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    // 4. 5-Button Playback Row
+                    PlayerTransportRow(
+                        mode = radio.mode,
+                        isPlaying = radio.isPlaying,
+                        isBuffering = radio.isBuffering,
+                        accentColor = animatedAccent,
+                        isDarkSurface = isDarkSurface,
+                        onToggleMode = onToggleMode,
+                        onPreviousOrSeekDown = onPreviousOrSeekDown,
+                        onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
+                        onNextOrSeekUp = onNextOrSeekUp,
+                        onShuffleStation = onShuffleStation,
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // 5. Inline Volume Slider synced with AudioManager.STREAM_MUSIC
+                    InlineVolumeSlider(
+                        volumeFraction = uiState.volumeFraction,
+                        isDarkSurface = isDarkSurface,
+                        onVolumeChanged = onVolumeChanged,
+                    )
+
+                    // 6. Audio Quality Spec Badge
+                    val qualityLabel = radio.audioQualitySpec
+                        ?: if (radio.mode == RadioMode.OFFLINE) {
+                            stringResource(R.string.quality_fm_hardware)
+                        } else {
+                            radio.currentStation?.bitrateLabel ?: stringResource(R.string.online_stream_badge)
+                        }
+                    Text(
+                        text = qualityLabel,
+                        style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                        color = if (isDarkSurface) {
+                            Color.White.copy(alpha = 0.48f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(top = 4.dp, bottom = 14.dp)
+                            .testTag("audio_quality_badge"),
+                    )
+
+                    // 7. 5-Icon Bottom Utility Bar
+                    BottomUtilityBar(
+                        isFavorite = uiState.isCurrentFavorite,
+                        isSleepTimerActive = uiState.isSleepTimerActive,
+                        accentColor = animatedAccent,
+                        isDarkSurface = isDarkSurface,
+                        onOpenStreamInfo = onOpenStreamInfoSheet,
+                        onToggleFavorite = onToggleCurrentFavorite,
+                        onOpenSleepTimer = onOpenSleepTimerSheet,
+                        onOpenStations = onOpenStationsSheet,
+                        onOpenSettings = onOpenSettingsSheet,
+                    )
+                }
             }
         }
     }
@@ -282,10 +340,11 @@ fun WaveFmScreen(
         SettingsBottomSheet(
             themeMode = uiState.themeMode,
             dynamicColor = uiState.dynamicColor,
-            offlineStatus = uiState.radio.offlineStatus,
+            offlineStatus = radio.offlineStatus,
             onThemeModeSelected = onThemeModeSelected,
             onAmoledBlackToggled = onAmoledBlackToggled,
             onDynamicColorToggled = onDynamicColorToggled,
+            onAddCustomStream = onAddCustomStream,
             onDismiss = onDismissSettingsSheet,
         )
     }
@@ -293,7 +352,7 @@ fun WaveFmScreen(
     if (uiState.showStationsSheet) {
         StationDirectorySheet(
             stations = uiState.filteredStations,
-            currentStationId = uiState.radio.currentStation?.id,
+            currentStationId = radio.currentStation?.id,
             favoriteStationIds = uiState.favoriteStationIds,
             selectedGenre = uiState.selectedGenreFilter,
             searchQuery = uiState.searchQuery,
@@ -306,806 +365,400 @@ fun WaveFmScreen(
             onDismiss = onDismissStationsSheet,
         )
     }
+
+    if (uiState.showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+            remainingSeconds = uiState.sleepTimerRemainingSeconds,
+            formattedRemaining = uiState.formattedSleepTimer,
+            onSelectMinutes = onSetSleepTimer,
+            onDismiss = onDismissSleepTimerSheet,
+        )
+    }
+
+    if (uiState.showStreamInfoSheet) {
+        StreamInfoBottomSheet(
+            radio = radio,
+            onRetryStream = onRetryStream,
+            onDismiss = onDismissStreamInfoSheet,
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModeSwitcherRow(
-    selectedMode: RadioMode,
-    onModeSelected: (RadioMode) -> Unit,
+private fun PlayerTopHeader(
+    formattedSleepTimer: String?,
+    accentColor: Color,
+    isDarkSurface: Boolean,
+    onOpenSleepTimer: () -> Unit,
 ) {
-    SingleChoiceSegmentedButtonRow(
+    val textColor = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("mode_switcher"),
+            .height(40.dp),
     ) {
-        SegmentedButton(
-            selected = selectedMode == RadioMode.ONLINE,
-            onClick = { onModeSelected(RadioMode.ONLINE) },
-            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            icon = {
-                Icon(
-                    imageVector = WaveFmIcons.StreamWaves,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            colors = SegmentedButtonDefaults.colors(
-                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier.testTag("mode_online_button"),
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            Icon(
+                imageVector = WaveFmIcons.RadioAntenna,
+                contentDescription = null,
+                tint = if (isDarkSurface) accentColor else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
             Text(
-                text = stringResource(R.string.mode_online),
-                style = MaterialTheme.typography.labelLarge,
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium,
+                color = textColor,
             )
         }
 
-        SegmentedButton(
-            selected = selectedMode == RadioMode.OFFLINE,
-            onClick = { onModeSelected(RadioMode.OFFLINE) },
-            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            icon = {
-                Icon(
-                    imageVector = WaveFmIcons.Headphones,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            colors = SegmentedButtonDefaults.colors(
-                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier.testTag("mode_offline_button"),
-        ) {
-            Text(
-                text = stringResource(R.string.mode_offline),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TunerConsoleCard(
-    uiState: WaveFmUiState,
-    onFrequencyScrub: (Float) -> Unit,
-    onFrequencyCommit: (Float) -> Unit,
-    onStepDown: () -> Unit,
-    onStepUp: () -> Unit,
-    onSwitchToOnline: () -> Unit,
-    onRetryStream: () -> Unit,
-) {
-    val radio = uiState.radio
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Top technical status strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        if (formattedSleepTimer != null) {
+            Surface(
+                onClick = onOpenSleepTimer,
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .testTag("active_sleep_timer_chip"),
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    Icon(
+                        imageVector = WaveFmIcons.BedtimeMoon,
+                        contentDescription = stringResource(R.string.cd_sleep_timer),
+                        tint = accentColor,
+                        modifier = Modifier.size(12.dp),
+                    )
                     Text(
-                        text = stringResource(
-                            if (radio.mode == RadioMode.ONLINE) {
-                                R.string.online_stream_badge
-                            } else {
-                                R.string.offline_tuner_badge
-                            }
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        text = formattedSleepTimer,
+                        style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                        color = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onSurface,
                     )
                 }
-
-                StatusPill(
-                    mode = radio.mode,
-                    playbackState = radio.playbackState,
-                    offlineReason = radio.offlineStatus.reason,
-                )
             }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Hero Tabular Frequency Display (e.g., 98.3 MHz)
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.testTag("frequency_readout"),
-            ) {
-                Text(
-                    text = radio.formattedFrequency,
-                    style = FrequencyDisplayStyle,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.unit_mhz),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 11.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Station Name & Metadata / Offline Band Subtitle
-            val primaryTitle = if (radio.mode == RadioMode.ONLINE) {
-                radio.currentStation?.name ?: stringResource(R.string.offline_manual_frequency_title)
-            } else {
-                stringResource(R.string.offline_manual_frequency_title)
-            }
-
-            val secondarySubtitle = if (radio.mode == RadioMode.ONLINE) {
-                radio.liveMetadataTitle ?: radio.currentStation?.let {
-                    "${it.genre} • ${it.location} • ${it.bitrateLabel}"
-                }.orEmpty()
-            } else {
-                stringResource(
-                    if (radio.offlineStatus.isHeadsetAntennaConnected) {
-                        R.string.offline_headset_connected
-                    } else {
-                        R.string.offline_headset_disconnected
-                    }
-                )
-            }
-
-            Text(
-                text = primaryTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("station_title"),
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SignalEqualizerBars(isPlaying = radio.isPlaying)
-                Text(
-                    text = secondarySubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Contextual Offline Hardware Notice or Online Stream Error Notice
-            AnimatedVisibility(
-                visible = radio.mode == RadioMode.OFFLINE &&
-                    radio.offlineStatus.reason != FmStatusReason.READY,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                OfflineNoticeBanner(
-                    reason = radio.offlineStatus.reason,
-                    onSwitchToOnline = onSwitchToOnline,
-                    modifier = Modifier.padding(top = 14.dp),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = radio.mode == RadioMode.ONLINE && radio.playbackState == PlaybackState.ERROR,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                OnlineErrorBanner(
-                    errorMessage = radio.errorMessage,
-                    onRetry = onRetryStream,
-                    modifier = Modifier.padding(top = 14.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Custom Interactive FM Dial
-            FrequencyDial(
-                frequencyMhz = radio.frequencyMhz,
-                mode = radio.mode,
-                stations = uiState.allStations,
-                onScrub = onFrequencyScrub,
-                onCommit = onFrequencyCommit,
-                onStepDown = onStepDown,
-                onStepUp = onStepUp,
-            )
         }
     }
 }
 
 @Composable
-private fun StatusPill(
-    mode: RadioMode,
-    playbackState: PlaybackState,
-    offlineReason: FmStatusReason,
+private fun CenteredStationInfo(
+    radio: com.example.model.RadioControllerState,
+    isDarkSurface: Boolean,
 ) {
-    val labelRes = when {
-        mode == RadioMode.OFFLINE && offlineReason == FmStatusReason.ANTENNA_REQUIRED ->
-            R.string.status_no_antenna
-        mode == RadioMode.OFFLINE && offlineReason == FmStatusReason.HARDWARE_UNSUPPORTED ->
-            R.string.status_no_hardware
-        playbackState == PlaybackState.PLAYING -> R.string.status_playing
-        playbackState == PlaybackState.BUFFERING -> R.string.status_buffering
-        playbackState == PlaybackState.SEEKING -> R.string.status_seeking
-        playbackState == PlaybackState.ERROR -> R.string.status_error
-        playbackState == PlaybackState.PAUSED -> R.string.status_paused
-        else -> R.string.status_stopped
-    }
-
-    val isLive = playbackState == PlaybackState.PLAYING
-    val isWarning = (mode == RadioMode.OFFLINE && offlineReason != FmStatusReason.READY) ||
-        playbackState == PlaybackState.ERROR
-
-    val containerColor = when {
-        isLive -> MaterialTheme.colorScheme.primaryContainer
-        isWarning -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val contentColor = when {
-        isLive -> MaterialTheme.colorScheme.onPrimaryContainer
-        isWarning -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        modifier = Modifier.testTag("playback_status_pill"),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Canvas(modifier = Modifier.size(6.dp)) {
-                drawCircle(color = contentColor)
-            }
-            Text(
-                text = stringResource(labelRes),
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SignalEqualizerBars(isPlaying: Boolean) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val idleColor = MaterialTheme.colorScheme.outlineVariant
-
-    if (!isPlaying) {
-        Canvas(modifier = Modifier.size(width = 16.dp, height = 14.dp)) {
-            val barWidth = 3.dp.toPx()
-            val gap = (size.width - barWidth * 3f) / 2f
-            val barHeight = (size.height * 0.28f).coerceAtLeast(3.dp.toPx())
-            for (index in 0 until 3) {
-                drawRoundRect(
-                    color = idleColor,
-                    topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-                )
-            }
-        }
-        return
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "eq")
-    val bar1 by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
-        label = "bar1",
-    )
-    val bar2 by infiniteTransition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
-        label = "bar2",
-    )
-    val bar3 by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(490), RepeatMode.Reverse),
-        label = "bar3",
-    )
-
-    Canvas(modifier = Modifier.size(width = 16.dp, height = 14.dp)) {
-        val barWidth = 3.dp.toPx()
-        val gap = (size.width - barWidth * 3f) / 2f
-        val heights = floatArrayOf(bar1, bar2, bar3)
-
-        for (index in 0 until 3) {
-            val barHeight = (size.height * heights[index]).coerceAtLeast(3.dp.toPx())
-            drawRoundRect(
-                color = primaryColor,
-                topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun OfflineNoticeBanner(
-    reason: FmStatusReason,
-    onSwitchToOnline: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val messageRes = if (reason == FmStatusReason.ANTENNA_REQUIRED) {
-        R.string.offline_headset_needed_detail
+    val primaryTitle = if (radio.mode == RadioMode.ONLINE) {
+        radio.currentStation?.name ?: stringResource(R.string.offline_manual_frequency_title)
     } else {
-        R.string.offline_no_chip_detail
+        stringResource(R.string.offline_manual_frequency_title)
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("offline_notice_banner"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = if (reason == FmStatusReason.ANTENNA_REQUIRED) {
-                        WaveFmIcons.Headphones
-                    } else {
-                        Icons.Filled.Warning
-                    },
-                    contentDescription = stringResource(R.string.cd_antenna_status),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = stringResource(messageRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val subtitle = if (radio.mode == RadioMode.ONLINE) {
+        radio.liveMetadataTitle ?: radio.currentStation?.let {
+            "${it.genre} • ${it.location}"
+        }.orEmpty()
+    } else {
+        stringResource(
+            if (radio.offlineStatus.isHeadsetAntennaConnected) {
+                R.string.offline_headset_connected
+            } else {
+                R.string.offline_headset_disconnected
             }
+        )
+    }
 
-            FilledTonalButton(
-                onClick = onSwitchToOnline,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .testTag("switch_to_online_button"),
-            ) {
-                Icon(
-                    imageVector = WaveFmIcons.StreamWaves,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.offline_switch_to_online),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
+    val titleColor = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
+    val subtitleColor = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.64f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = primaryTitle,
+            style = MaterialTheme.typography.headlineSmall,
+            color = titleColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("station_title"),
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = subtitleColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("station_subtitle"),
+        )
     }
 }
 
 @Composable
-private fun OnlineErrorBanner(
-    errorMessage: String?,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("online_error_banner"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.errorContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = errorMessage ?: stringResource(R.string.error_stream_unavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-            )
-            FilledTonalButton(
-                onClick = onRetry,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("retry_stream_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.error_retry),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaybackControlBar(
+private fun PlayerTransportRow(
     mode: RadioMode,
     isPlaying: Boolean,
     isBuffering: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
+    accentColor: Color,
+    isDarkSurface: Boolean,
+    onToggleMode: () -> Unit,
     onPreviousOrSeekDown: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextOrSeekUp: () -> Unit,
-    onOpenStations: () -> Unit,
+    onShuffleStation: () -> Unit,
 ) {
-    Surface(
+    val primaryIconTint = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
+    val secondaryIconTint = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val playContainerColor = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val playContentColor = if (isDarkSurface) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // 1. Online / Offline mode toggle
+        FilledTonalIconButton(
+            onClick = onToggleMode,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = if (mode == RadioMode.OFFLINE) {
+                    accentColor.copy(alpha = 0.22f)
+                } else {
+                    Color.Transparent
+                },
+                contentColor = if (mode == RadioMode.OFFLINE) accentColor else secondaryIconTint,
+            ),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+                .size(48.dp)
+                .testTag("mode_toggle_button"),
         ) {
-            // Favorite toggle
-            FilledTonalIconButton(
-                onClick = onToggleFavorite,
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (isFavorite) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (isFavorite) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("favorite_toggle_button"),
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = stringResource(
-                        if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
-                    ),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-
-            // Previous / Seek Down
-            FilledTonalIconButton(
-                onClick = onPreviousOrSeekDown,
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier
-                    .size(54.dp)
-                    .testTag("previous_seek_down_button"),
-            ) {
-                Icon(
-                    imageVector = WaveFmIcons.SkipPrevious,
-                    contentDescription = stringResource(
-                        if (mode == RadioMode.ONLINE) R.string.cd_previous_station else R.string.cd_seek_down
-                    ),
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-
-            // Prominent flat Play / Pause button
-            FilledIconButton(
-                onClick = onTogglePlayPause,
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier
-                    .size(72.dp)
-                    .testTag("play_pause_button"),
-            ) {
-                AnimatedContent(
-                    targetState = Triple(isBuffering, isPlaying, mode),
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                    label = "play_icon",
-                ) { (buffering, playing, _) ->
-                    when {
-                        buffering -> CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 3.dp,
-                        )
-                        playing -> Icon(
-                            imageVector = WaveFmIcons.Pause,
-                            contentDescription = stringResource(R.string.cd_pause),
-                            modifier = Modifier.size(34.dp),
-                        )
-                        else -> Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_play),
-                            modifier = Modifier.size(36.dp),
-                        )
-                    }
-                }
-            }
-
-            // Next / Seek Up
-            FilledTonalIconButton(
-                onClick = onNextOrSeekUp,
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier
-                    .size(54.dp)
-                    .testTag("next_seek_up_button"),
-            ) {
-                Icon(
-                    imageVector = WaveFmIcons.SkipNext,
-                    contentDescription = stringResource(
-                        if (mode == RadioMode.ONLINE) R.string.cd_next_station else R.string.cd_seek_up
-                    ),
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-
-            // Directory quick trigger
-            FilledTonalIconButton(
-                onClick = onOpenStations,
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("stations_shortcut_button"),
-            ) {
-                Icon(
-                    imageVector = WaveFmIcons.StationList,
-                    contentDescription = stringResource(R.string.cd_all_stations),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SavedPresetsSection(
-    mode: RadioMode,
-    currentFrequencyLabel: String,
-    currentStationId: String?,
-    favoriteStations: List<RadioStation>,
-    favoriteOfflineFrequencies: List<Float>,
-    onSelectStation: (RadioStation) -> Unit,
-    onSelectOfflinePreset: (Float) -> Unit,
-    onBrowseAll: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.section_favorites),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            Icon(
+                imageVector = if (mode == RadioMode.ONLINE) {
+                    WaveFmIcons.StreamWaves
+                } else {
+                    WaveFmIcons.Headphones
+                },
+                contentDescription = stringResource(R.string.cd_toggle_mode),
+                modifier = Modifier.size(22.dp),
             )
-            TextButton(
-                onClick = onBrowseAll,
-                modifier = Modifier.testTag("browse_all_stations_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.button_browse_all),
-                    style = MaterialTheme.typography.labelLarge,
-                )
+        }
+
+        // 2. Previous Station / Seek Down
+        IconButton(
+            onClick = onPreviousOrSeekDown,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("previous_seek_down_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.SkipPrevious,
+                contentDescription = stringResource(
+                    if (mode == RadioMode.ONLINE) R.string.cd_previous_station else R.string.cd_seek_down
+                ),
+                tint = primaryIconTint,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+
+        // 3. Prominent Circular Flat Tonal Play / Pause Button (no drop shadow)
+        FilledIconButton(
+            onClick = onTogglePlayPause,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = playContainerColor,
+                contentColor = playContentColor,
+            ),
+            modifier = Modifier
+                .size(68.dp)
+                .testTag("play_pause_button"),
+        ) {
+            AnimatedContent(
+                targetState = Pair(isBuffering, isPlaying),
+                transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+                label = "play_icon",
+            ) { (buffering, playing) ->
+                when {
+                    buffering -> CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        color = playContentColor,
+                        strokeWidth = 2.8.dp,
+                    )
+                    playing -> Icon(
+                        imageVector = WaveFmIcons.Pause,
+                        contentDescription = stringResource(R.string.cd_pause),
+                        modifier = Modifier.size(32.dp),
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(R.string.cd_play),
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
             }
         }
 
-        val isEmpty = if (mode == RadioMode.ONLINE) {
-            favoriteStations.isEmpty()
-        } else {
-            favoriteOfflineFrequencies.isEmpty()
+        // 4. Next Station / Seek Up
+        IconButton(
+            onClick = onNextOrSeekUp,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("next_seek_up_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.SkipNext,
+                contentDescription = stringResource(
+                    if (mode == RadioMode.ONLINE) R.string.cd_next_station else R.string.cd_seek_up
+                ),
+                tint = primaryIconTint,
+                modifier = Modifier.size(30.dp),
+            )
         }
 
-        if (isEmpty) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.empty_favorites_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.empty_favorites_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else if (mode == RadioMode.ONLINE) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("favorites_lazy_row"),
-            ) {
-                items(favoriteStations, key = { it.id }) { station ->
-                    val isSelected = station.id == currentStationId
-                    PresetCard(
-                        frequencyLabel = station.frequencyLabel,
-                        title = station.name,
-                        subtitle = station.genre,
-                        isSelected = isSelected,
-                        onClick = { onSelectStation(station) },
-                        testTag = "preset_card_${station.id}",
-                    )
-                }
-            }
-        } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_favorites_lazy_row"),
-            ) {
-                items(favoriteOfflineFrequencies, key = { it }) { freq ->
-                    val label = FmBandConfig.formatFrequency(freq)
-                    PresetCard(
-                        frequencyLabel = label,
-                        title = "$label MHz",
-                        subtitle = stringResource(R.string.fm_band_badge),
-                        isSelected = label == currentFrequencyLabel,
-                        onClick = { onSelectOfflinePreset(freq) },
-                        testTag = "offline_preset_$label",
-                    )
-                }
-            }
+        // 5. Random / Shuffle Station
+        IconButton(
+            onClick = onShuffleStation,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("shuffle_station_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.Shuffle,
+                contentDescription = stringResource(R.string.cd_shuffle_station),
+                tint = secondaryIconTint,
+                modifier = Modifier.size(21.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun PresetCard(
-    frequencyLabel: String,
-    title: String,
-    subtitle: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
+private fun BottomUtilityBar(
+    isFavorite: Boolean,
+    isSleepTimerActive: Boolean,
+    accentColor: Color,
+    isDarkSurface: Boolean,
+    onOpenStreamInfo: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenStations: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    Surface(
+    val idleTint = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.68f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val activeTint = if (isDarkSurface) accentColor else MaterialTheme.colorScheme.primary
+
+    Row(
         modifier = Modifier
-            .width(142.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .testTag("bottom_utility_bar"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        // 1. Live Info / Stream Details
+        IconButton(
+            onClick = onOpenStreamInfo,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("utility_stream_info_button"),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = frequencyLabel,
-                    style = FrequencyMonoLabelStyle,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                if (isSelected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(7.dp),
-                    ) {}
-                }
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Icon(
+                imageVector = WaveFmIcons.InfoCircle,
+                contentDescription = stringResource(R.string.cd_stream_info),
+                tint = idleTint,
+                modifier = Modifier.size(21.dp),
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        }
+
+        // 2. Favorite Toggle
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("favorite_toggle_button"),
+        ) {
+            Icon(
+                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = stringResource(
+                    if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
+                ),
+                tint = if (isFavorite) activeTint else idleTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        // 3. Sleep Timer
+        IconButton(
+            onClick = onOpenSleepTimer,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("utility_sleep_timer_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.BedtimeMoon,
+                contentDescription = stringResource(R.string.cd_sleep_timer),
+                tint = if (isSleepTimerActive) activeTint else idleTint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+
+        // 4. Indian Radio Directory
+        IconButton(
+            onClick = onOpenStations,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("open_stations_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.StationList,
+                contentDescription = stringResource(R.string.cd_all_stations),
+                tint = idleTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        // 5. More / Appearance & Custom Stream Settings
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("open_settings_button"),
+        ) {
+            Icon(
+                imageVector = WaveFmIcons.TuneSliders,
+                contentDescription = stringResource(R.string.cd_settings),
+                tint = idleTint,
+                modifier = Modifier.size(21.dp),
             )
         }
     }

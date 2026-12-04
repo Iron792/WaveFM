@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.RadioController
+import com.example.audio.SystemVolumeMonitor
 import com.example.audio.UnifiedRadioController
 import com.example.data.StationRepository
 import com.example.data.WaveFmPreferencesRepository
@@ -15,6 +16,8 @@ import com.example.model.RadioMode
 import com.example.model.RadioStation
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,12 +27,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Immutable
 data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
     val dynamicColor: Boolean = true,
+    val volumeFraction: Float = 0.7f,
+    val sleepTimerRemainingSeconds: Int? = null,
     val allStations: List<RadioStation> = StationRepository.fallbackStations,
     val filteredStations: List<RadioStation> = StationRepository.fallbackStations,
     val favoriteStations: List<RadioStation> = emptyList(),
@@ -39,15 +45,36 @@ data class WaveFmUiState(
     val isLoadingStations: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showStationsSheet: Boolean = false,
+    val showSleepTimerSheet: Boolean = false,
+    val showStreamInfoSheet: Boolean = false,
+    val selectedGenreFilter: String? = null,
+    val searchQuery: String = "",
+) {
+    val isSleepTimerActive: Boolean
+        get() = (sleepTimerRemainingSeconds ?: 0) > 0
+
+    val formattedSleepTimer: String?
+        get() = sleepTimerRemainingSeconds?.takeIf { it > 0 }?.let { totalSeconds ->
+            val mins = totalSeconds / 60
+            val secs = totalSeconds % 60
+            String.format(Locale.US, "%d:%02d", mins, secs)
+        }
+}
+
+private data class UtilityUiState(
+    val sleepTimerRemainingSeconds: Int? = null,
+    val showSettingsSheet: Boolean = false,
+    val showStationsSheet: Boolean = false,
+    val showSleepTimerSheet: Boolean = false,
+    val showStreamInfoSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
     val searchQuery: String = "",
 )
 
-private data class SheetUiState(
-    val showSettingsSheet: Boolean = false,
-    val showStationsSheet: Boolean = false,
-    val selectedGenreFilter: String? = null,
-    val searchQuery: String = "",
+private data class StationDataBundle(
+    val allStations: List<RadioStation>,
+    val isLoadingLive: Boolean,
+    val volumeFraction: Float,
 )
 
 class WaveFmViewModel(
@@ -56,21 +83,38 @@ class WaveFmViewModel(
 
     private val preferencesRepository = WaveFmPreferencesRepository(application)
     private val radioController: RadioController = UnifiedRadioController(application)
-    private val sheetState = MutableStateFlow(SheetUiState())
+    private val volumeMonitor = SystemVolumeMonitor(application)
+    private val utilityState = MutableStateFlow(UtilityUiState())
+    private var sleepTimerJob: Job? = null
+
+    private val stationDataFlow = combine(
+        StationRepository.stationsFlow,
+        StationRepository.isLoadingLive,
+        volumeMonitor.volumeFraction,
+    ) { allStations, isLoadingLive, volume ->
+        StationDataBundle(allStations, isLoadingLive, volume)
+    }
 
     val uiState: StateFlow<WaveFmUiState> = combine(
         radioController.state,
         preferencesRepository.preferencesFlow,
-        StationRepository.stationsFlow,
-        StationRepository.isLoadingLive,
-        sheetState,
-    ) { radioState, prefs, allStations, isLoadingLive, sheets ->
-        buildUiState(radioState, prefs, allStations, isLoadingLive, sheets)
+        stationDataFlow,
+        utilityState,
+    ) { radioState, prefs, dataBundle, utility ->
+        buildUiState(
+            radioState = radioState,
+            prefs = prefs,
+            allStations = dataBundle.allStations,
+            isLoadingLive = dataBundle.isLoadingLive,
+            volumeFraction = dataBundle.volumeFraction,
+            utility = utility,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = WaveFmUiState(
             radio = radioController.state.value,
+            volumeFraction = volumeMonitor.volumeFraction.value,
             allStations = StationRepository.stations,
             filteredStations = StationRepository.stations,
             favoriteStations = StationRepository.stations.filter {
@@ -82,6 +126,7 @@ class WaveFmViewModel(
     )
 
     init {
+        volumeMonitor.start()
         radioController.connect()
         viewModelScope.launch {
             runCatching {
@@ -100,7 +145,6 @@ class WaveFmViewModel(
                 }
             }
         }
-        // Load cached Indian stations immediately and refresh live Radio Browser API in background
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 StationRepository.initializeAndRefresh(getApplication(), forceRefresh = false)
@@ -119,6 +163,15 @@ class WaveFmViewModel(
     fun onModeSelected(mode: RadioMode) {
         radioController.switchMode(mode)
         persistCurrentSession()
+    }
+
+    fun onToggleMode() {
+        val nextMode = if (radioController.state.value.mode == RadioMode.ONLINE) {
+            RadioMode.OFFLINE
+        } else {
+            RadioMode.ONLINE
+        }
+        onModeSelected(nextMode)
     }
 
     fun onFrequencyScrub(frequencyMhz: Float) {
@@ -147,6 +200,75 @@ class WaveFmViewModel(
     fun onNextOrSeekUp() {
         radioController.nextOrSeekUp()
         persistCurrentSession()
+    }
+
+    fun onShuffleStation() {
+        radioController.playRandomStation()
+        persistCurrentSession()
+    }
+
+    fun onVolumeChanged(fraction: Float) {
+        volumeMonitor.setVolumeFraction(fraction)
+    }
+
+    fun onSetSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        radioController.setStreamVolume(1f)
+
+        if (minutes <= 0) {
+            utilityState.update { it.copy(sleepTimerRemainingSeconds = null) }
+            return
+        }
+
+        val totalSeconds = minutes * 60
+        utilityState.update { it.copy(sleepTimerRemainingSeconds = totalSeconds) }
+
+        sleepTimerJob = viewModelScope.launch(Dispatchers.Default) {
+            var remaining = totalSeconds
+            while (remaining > 5) {
+                delay(1_000L)
+                remaining -= 1
+                utilityState.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+            }
+
+            // Smooth 5-second linear volume fade-out before pausing playback cleanly
+            val fadeSteps = 50 // 50 x 100ms = 5 seconds
+            for (step in fadeSteps downTo 1) {
+                val secsLeft = ((step + 9) / 10).coerceAtLeast(1)
+                utilityState.update { it.copy(sleepTimerRemainingSeconds = secsLeft) }
+                radioController.setStreamVolume(step.toFloat() / fadeSteps.toFloat())
+                delay(100L)
+            }
+
+            radioController.setStreamVolume(0f)
+            radioController.pause()
+            delay(150L)
+            radioController.setStreamVolume(1f)
+            utilityState.update { it.copy(sleepTimerRemainingSeconds = null) }
+        }
+    }
+
+    fun onAddCustomStream(name: String, url: String): Boolean {
+        val trimmedUrl = url.trim()
+        if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
+            !trimmedUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        val cleanName = name.trim().ifBlank { "Custom Stream" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val added = StationRepository.addCustomStation(
+                context = getApplication(),
+                name = cleanName,
+                streamUrl = trimmedUrl,
+            )
+            withContext(Dispatchers.Main.immediate) {
+                radioController.selectStation(added, autoPlay = true)
+                persistCurrentSession()
+            }
+        }
+        return true
     }
 
     fun onSelectStation(station: RadioStation) {
@@ -206,27 +328,43 @@ class WaveFmViewModel(
     }
 
     fun onOpenSettingsSheet() {
-        sheetState.update { it.copy(showSettingsSheet = true) }
+        utilityState.update { it.copy(showSettingsSheet = true) }
     }
 
     fun onDismissSettingsSheet() {
-        sheetState.update { it.copy(showSettingsSheet = false) }
+        utilityState.update { it.copy(showSettingsSheet = false) }
     }
 
     fun onOpenStationsSheet() {
-        sheetState.update { it.copy(showStationsSheet = true) }
+        utilityState.update { it.copy(showStationsSheet = true) }
     }
 
     fun onDismissStationsSheet() {
-        sheetState.update { it.copy(showStationsSheet = false) }
+        utilityState.update { it.copy(showStationsSheet = false) }
+    }
+
+    fun onOpenSleepTimerSheet() {
+        utilityState.update { it.copy(showSleepTimerSheet = true) }
+    }
+
+    fun onDismissSleepTimerSheet() {
+        utilityState.update { it.copy(showSleepTimerSheet = false) }
+    }
+
+    fun onOpenStreamInfoSheet() {
+        utilityState.update { it.copy(showStreamInfoSheet = true) }
+    }
+
+    fun onDismissStreamInfoSheet() {
+        utilityState.update { it.copy(showStreamInfoSheet = false) }
     }
 
     fun onSelectGenreFilter(genre: String?) {
-        sheetState.update { it.copy(selectedGenreFilter = genre) }
+        utilityState.update { it.copy(selectedGenreFilter = genre) }
     }
 
     fun onSearchQueryChanged(query: String) {
-        sheetState.update { it.copy(searchQuery = query) }
+        utilityState.update { it.copy(searchQuery = query) }
     }
 
     private fun persistCurrentSession() {
@@ -241,13 +379,14 @@ class WaveFmViewModel(
         prefs: WaveFmUserPreferences,
         allStations: List<RadioStation>,
         isLoadingLive: Boolean,
-        sheets: SheetUiState,
+        volumeFraction: Float,
+        utility: UtilityUiState,
     ): WaveFmUiState {
         val favoriteStations = allStations.filter { it.id in prefs.favoriteStationIds }
-        val trimmedQuery = sheets.searchQuery.trim()
+        val trimmedQuery = utility.searchQuery.trim()
         val filteredStations = allStations.filter { station ->
-            val genreMatches = sheets.selectedGenreFilter == null ||
-                station.genre.equals(sheets.selectedGenreFilter, ignoreCase = true)
+            val genreMatches = utility.selectedGenreFilter == null ||
+                station.genre.equals(utility.selectedGenreFilter, ignoreCase = true)
             val queryMatches = trimmedQuery.isEmpty() ||
                 station.name.contains(trimmedQuery, ignoreCase = true) ||
                 station.location.contains(trimmedQuery, ignoreCase = true) ||
@@ -273,6 +412,8 @@ class WaveFmViewModel(
             radio = radioState,
             themeMode = prefs.themeMode,
             dynamicColor = prefs.dynamicColor,
+            volumeFraction = volumeFraction,
+            sleepTimerRemainingSeconds = utility.sleepTimerRemainingSeconds,
             allStations = allStations,
             filteredStations = filteredStations,
             favoriteStations = favoriteStations,
@@ -280,14 +421,18 @@ class WaveFmViewModel(
             favoriteOfflineFrequencies = offlinePresetFloats,
             isCurrentFavorite = isCurrentFavorite,
             isLoadingStations = isLoadingLive,
-            showSettingsSheet = sheets.showSettingsSheet,
-            showStationsSheet = sheets.showStationsSheet,
-            selectedGenreFilter = sheets.selectedGenreFilter,
-            searchQuery = sheets.searchQuery,
+            showSettingsSheet = utility.showSettingsSheet,
+            showStationsSheet = utility.showStationsSheet,
+            showSleepTimerSheet = utility.showSleepTimerSheet,
+            showStreamInfoSheet = utility.showStreamInfoSheet,
+            selectedGenreFilter = utility.selectedGenreFilter,
+            searchQuery = utility.searchQuery,
         )
     }
 
     override fun onCleared() {
+        sleepTimerJob?.cancel()
+        volumeMonitor.stop()
         radioController.release()
         super.onCleared()
     }

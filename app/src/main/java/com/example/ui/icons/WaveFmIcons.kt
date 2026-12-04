@@ -81,6 +81,141 @@ object WaveFmIcons {
         }.build()
     }
 
+    val Shuffle: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Shuffle",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(16f, 3f)
+                horizontalLineTo(21f)
+                verticalLineTo(8f)
+                moveTo(4f, 20f)
+                lineTo(21f, 3f)
+                moveTo(21f, 16f)
+                verticalLineTo(21f)
+                horizontalLineTo(16f)
+                moveTo(15f, 15f)
+                lineTo(21f, 21f)
+                moveTo(4f, 4f)
+                lineTo(9f, 9f)
+            }
+        }.build()
+    }
+
+    val VolumeDown: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "VolumeDown",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(5f, 9f)
+                verticalLineTo(15f)
+                horizontalLineTo(9f)
+                lineTo(14f, 20f)
+                verticalLineTo(4f)
+                lineTo(9f, 9f)
+                close()
+            }
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(17.5f, 9.2f)
+                arcToRelative(4.2f, 4.2f, 0f, false, true, 0f, 5.6f)
+            }
+        }.build()
+    }
+
+    val VolumeUp: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "VolumeUp",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 9f)
+                verticalLineTo(15f)
+                horizontalLineTo(7f)
+                lineTo(12f, 20f)
+                verticalLineTo(4f)
+                lineTo(7f, 9f)
+                close()
+            }
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(15.5f, 9.2f)
+                arcToRelative(4.2f, 4.2f, 0f, false, true, 0f, 5.6f)
+                moveTo(18.5f, 6.5f)
+                arcToRelative(8f, 8f, 0f, false, true, 0f, 11f)
+            }
+        }.build()
+    }
+
+    val BedtimeMoon: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "BedtimeMoon",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(21f, 12.79f)
+                arcTo(9f, 9f, 0f, true, true, 11.21f, 3f)
+                arcTo(7f, 7f, 0f, false, false, 21f, 12.79f)
+                close()
+            }
+        }.build()
+    }
+
+    val InfoCircle: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "InfoCircle",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 2f)
+                arcToRelative(10f, 10f, 0f, true, false, 0f, 20f)
+                arcToRelative(10f, 10f, 0f, true, false, 0f, -20f)
+                moveTo(12f, 16f)
+                verticalLineTo(12f)
+                moveTo(12f, 8f)
+                horizontalLineTo(12.01f)
+            }
+        }.build()
+    }
+
     val Headphones: ImageVector by lazy {
         ImageVector.Builder(
             name = "Headphones",

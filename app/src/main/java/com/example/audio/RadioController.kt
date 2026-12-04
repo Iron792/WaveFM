@@ -1,15 +1,23 @@
 package com.example.audio
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.StationRepository
@@ -29,6 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.random.Random
 
 /**
  * Unified playback controller delegating transparently between Online Media3 streaming
@@ -48,6 +58,8 @@ interface RadioController {
     fun pause()
     fun previousOrSeekDown()
     fun nextOrSeekUp()
+    fun playRandomStation()
+    fun setStreamVolume(volume: Float)
     fun retryOnlineStream()
     fun release()
 }
@@ -65,6 +77,7 @@ class UnifiedRadioController(
     private var mediaController: MediaController? = null
     private var pendingOnlinePlayStation: RadioStation? = null
     private var isReleased = false
+    private var isNoisyReceiverRegistered = false
 
     private val initialStation = StationRepository.getDefaultStation()
 
@@ -74,12 +87,40 @@ class UnifiedRadioController(
             playbackState = PlaybackState.STOPPED,
             frequencyMhz = initialStation.frequencyMhz,
             currentStation = initialStation,
+            audioQualitySpec = initialStation.bitrateLabel,
             offlineStatus = fmTuner.state.value.status,
         )
     )
     override val state: StateFlow<RadioControllerState> = _state.asStateFlow()
 
+    // Automatically pause playback if wired or Bluetooth headphones disconnect
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pause()
+            }
+        }
+    }
+
     private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (_state.value.mode != RadioMode.ONLINE) return
+            val transitionedStation = mediaItem?.mediaId?.let { StationRepository.findById(it) } ?: return
+            _state.update { current ->
+                if (current.currentStation?.id == transitionedStation.id) {
+                    current
+                } else {
+                    current.copy(
+                        currentStation = transitionedStation,
+                        frequencyMhz = transitionedStation.frequencyMhz,
+                        liveMetadataTitle = null,
+                        audioQualitySpec = transitionedStation.bitrateLabel,
+                        errorMessage = null,
+                    )
+                }
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (_state.value.mode != RadioMode.ONLINE) return
             val controller = mediaController ?: return
@@ -104,10 +145,32 @@ class UnifiedRadioController(
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
             if (_state.value.mode != RadioMode.ONLINE) return
-            val streamTitle = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
-            val stationName = _state.value.currentStation?.name
-            val resolvedTitle = streamTitle?.takeIf { it != stationName }
-            _state.update { it.copy(liveMetadataTitle = resolvedTitle) }
+            val station = _state.value.currentStation
+            val stationName = station?.name
+            val stationFallbackSubtitle = station?.let { "${it.genre} • ${it.location}" }
+
+            val candidateTitle = mediaMetadata.title?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            val candidateArtist = mediaMetadata.artist?.toString()?.trim()?.takeIf { it.isNotBlank() }
+
+            val resolvedLiveTrack = when {
+                candidateTitle != null && !candidateTitle.equals(stationName, ignoreCase = true) -> candidateTitle
+                candidateArtist != null &&
+                    !candidateArtist.equals(stationFallbackSubtitle, ignoreCase = true) &&
+                    !candidateArtist.equals(stationName, ignoreCase = true) -> candidateArtist
+                else -> null
+            }
+
+            if (resolvedLiveTrack != null) {
+                _state.update { it.copy(liveMetadataTitle = resolvedLiveTrack) }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            if (_state.value.mode != RadioMode.ONLINE) return
+            val spec = extractAudioQualitySpec(tracks, _state.value.currentStation)
+            if (spec != null) {
+                _state.update { it.copy(audioQualitySpec = spec) }
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -124,6 +187,7 @@ class UnifiedRadioController(
     }
 
     init {
+        registerNoisyReceiver()
         scope.launch {
             fmTuner.antennaConnectedFlow.collectLatest { connected ->
                 fmTuner.onAntennaChanged(connected)
@@ -137,6 +201,7 @@ class UnifiedRadioController(
                             frequencyMhz = fmState.frequencyMhz,
                             playbackState = fmState.playbackState,
                             offlineStatus = fmState.status,
+                            audioQualitySpec = "FM • Hardware",
                             liveMetadataTitle = null,
                             errorMessage = null,
                         )
@@ -159,9 +224,7 @@ class UnifiedRadioController(
                 val future = MediaController.Builder(appContext, sessionToken).buildAsync()
                 controllerFuture = future
                 future.addListener(
-                    {
-                        handleControllerConnected(future)
-                    },
+                    { handleControllerConnected(future) },
                     ContextCompat.getMainExecutor(appContext),
                 )
             }.onFailure { throwable ->
@@ -208,7 +271,6 @@ class UnifiedRadioController(
         mediaController = controller
         controller.addListener(playerListener)
 
-        // Check queued play request first if user tapped Play while controller was connecting
         val queued = pendingOnlinePlayStation
         if (queued != null && _state.value.mode == RadioMode.ONLINE) {
             pendingOnlinePlayStation = null
@@ -216,17 +278,18 @@ class UnifiedRadioController(
             return
         }
 
-        // Otherwise sync with any already-running background playback session
         val activeMediaId = controller.currentMediaItem?.mediaId
         val activeStation = activeMediaId?.let { StationRepository.findById(it) }
         if (activeStation != null &&
             (controller.isPlaying || controller.playbackState == Player.STATE_BUFFERING)
         ) {
+            val liveSpec = extractAudioQualitySpec(controller.currentTracks, activeStation)
             _state.update { current ->
                 current.copy(
                     mode = RadioMode.ONLINE,
                     currentStation = activeStation,
                     frequencyMhz = activeStation.frequencyMhz,
+                    audioQualitySpec = liveSpec ?: activeStation.bitrateLabel,
                     playbackState = mapPlayerState(controller.playbackState, controller.isPlaying),
                     errorMessage = null,
                 )
@@ -249,6 +312,7 @@ class UnifiedRadioController(
                         mode = RadioMode.OFFLINE,
                         playbackState = fmState.playbackState,
                         frequencyMhz = fmState.frequencyMhz,
+                        audioQualitySpec = "FM • Hardware",
                         liveMetadataTitle = null,
                         errorMessage = null,
                         offlineStatus = fmState.status,
@@ -262,6 +326,7 @@ class UnifiedRadioController(
                         mode = RadioMode.ONLINE,
                         currentStation = matchedStation,
                         frequencyMhz = matchedStation.frequencyMhz,
+                        audioQualitySpec = matchedStation.bitrateLabel,
                         playbackState = PlaybackState.STOPPED,
                         errorMessage = null,
                     )
@@ -281,6 +346,7 @@ class UnifiedRadioController(
                     currentStation = station,
                     frequencyMhz = station.frequencyMhz,
                     liveMetadataTitle = null,
+                    audioQualitySpec = station.bitrateLabel,
                     errorMessage = null,
                     playbackState = if (autoPlay) PlaybackState.BUFFERING else PlaybackState.STOPPED,
                 )
@@ -305,6 +371,7 @@ class UnifiedRadioController(
                     current.copy(
                         frequencyMhz = snapped,
                         currentStation = nearby ?: current.currentStation,
+                        audioQualitySpec = nearby?.bitrateLabel ?: current.audioQualitySpec,
                     )
                 }
             }
@@ -375,6 +442,7 @@ class UnifiedRadioController(
                 current.playbackState != PlaybackState.ERROR
             ) {
                 runCatching {
+                    controller.volume = 1f
                     if (controller.playbackState == Player.STATE_IDLE) {
                         controller.prepare()
                     }
@@ -430,6 +498,31 @@ class UnifiedRadioController(
         }
     }
 
+    override fun playRandomStation() {
+        runOnMain {
+            val current = _state.value
+            if (current.mode == RadioMode.OFFLINE) {
+                val randomStep = Random.nextInt(0, FmBandConfig.TOTAL_STEPS + 1)
+                fmTuner.tune(FmBandConfig.stepToFrequency(randomStep))
+                return@runOnMain
+            }
+
+            val all = StationRepository.stations
+            if (all.isEmpty()) return@runOnMain
+            val pool = all.filter { it.id != current.currentStation?.id }.ifEmpty { all }
+            val picked = pool[Random.nextInt(pool.size)]
+            selectStation(picked, autoPlay = true)
+        }
+    }
+
+    override fun setStreamVolume(volume: Float) {
+        runOnMain {
+            runCatching {
+                mediaController?.volume = volume.coerceIn(0f, 1f)
+            }
+        }
+    }
+
     override fun retryOnlineStream() {
         runOnMain {
             if (_state.value.mode != RadioMode.ONLINE) return@runOnMain
@@ -442,6 +535,7 @@ class UnifiedRadioController(
         runOnMain {
             isReleased = true
             pendingOnlinePlayStation = null
+            unregisterNoisyReceiver()
             runCatching { mediaController?.removeListener(playerListener) }
             controllerFuture?.let { future ->
                 runCatching { MediaController.releaseFuture(future) }
@@ -458,6 +552,7 @@ class UnifiedRadioController(
             it.copy(
                 currentStation = station,
                 frequencyMhz = station.frequencyMhz,
+                audioQualitySpec = station.bitrateLabel,
                 playbackState = PlaybackState.BUFFERING,
                 errorMessage = null,
             )
@@ -465,7 +560,6 @@ class UnifiedRadioController(
 
         val controller = mediaController
         if (controller == null || !controller.isConnected) {
-            // Queue the play request cleanly until MediaController finishes async connection
             pendingOnlinePlayStation = station
             if (controller != null && !controller.isConnected) {
                 runCatching { controller.removeListener(playerListener) }
@@ -477,20 +571,10 @@ class UnifiedRadioController(
             return
         }
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(station.name)
-            .setArtist("${station.frequencyLabel} MHz • ${station.genre}")
-            .setStation(station.name)
-            .setGenre(station.genre)
-            .build()
-
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(station.id)
-            .setUri(station.streamUrl)
-            .setMediaMetadata(metadata)
-            .build()
+        val mediaItem = WaveFmPlaybackService.buildStationMediaItem(station)
 
         runCatching {
+            controller.volume = 1f
             controller.setMediaItem(mediaItem)
             controller.prepare()
             controller.play()
@@ -504,6 +588,75 @@ class UnifiedRadioController(
                 )
             }
         }
+    }
+
+    private fun extractAudioQualitySpec(tracks: Tracks, station: RadioStation?): String? {
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        val format = group.getTrackFormat(i)
+                        val formatted = formatTrackSpec(format)
+                        if (formatted != null) return formatted
+                    }
+                }
+            }
+        }
+        return station?.bitrateLabel
+    }
+
+    private fun formatTrackSpec(format: Format): String? {
+        val rawCodecs = format.codecs
+        val codec = when {
+            format.sampleMimeType == MimeTypes.AUDIO_AAC ||
+                rawCodecs?.contains("mp4a", ignoreCase = true) == true -> "AAC"
+            format.sampleMimeType == MimeTypes.AUDIO_MPEG -> "MP3"
+            format.sampleMimeType == MimeTypes.AUDIO_OPUS -> "OPUS"
+            format.sampleMimeType == MimeTypes.AUDIO_VORBIS -> "OGG"
+            format.sampleMimeType == MimeTypes.AUDIO_FLAC -> "FLAC"
+            !rawCodecs.isNullOrBlank() -> rawCodecs.substringBefore('.').uppercase(Locale.US)
+            else -> null
+        }
+
+        val rawBitrate = when {
+            format.bitrate > 0 -> format.bitrate
+            format.averageBitrate > 0 -> format.averageBitrate
+            else -> Format.NO_VALUE
+        }
+        val bitrateStr = if (rawBitrate > 0) "${rawBitrate / 1000} kb/s" else null
+
+        val sampleRateStr = if (format.sampleRate > 0) {
+            val khz = format.sampleRate / 1000.0
+            if (khz % 1.0 == 0.0) {
+                String.format(Locale.US, "%.0f kHz", khz)
+            } else {
+                String.format(Locale.US, "%.1f kHz", khz)
+            }
+        } else {
+            null
+        }
+
+        val parts = listOfNotNull(codec, bitrateStr, sampleRateStr)
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+    }
+
+    private fun registerNoisyReceiver() {
+        if (isNoisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                noisyAudioReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            isNoisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!isNoisyReceiverRegistered) return
+        runCatching { appContext.unregisterReceiver(noisyAudioReceiver) }
+        isNoisyReceiverRegistered = false
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -521,22 +674,7 @@ class UnifiedRadioController(
         else -> PlaybackState.STOPPED
     }
 
-    private fun mapPlaybackError(error: PlaybackException): String = when (error.errorCode) {
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        -> "Station temporarily offline"
-
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-        -> "Station temporarily offline"
-
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_DECODING_FAILED,
-        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-        -> "Station temporarily offline"
-
-        else -> "Station temporarily offline"
-    }
+    private fun mapPlaybackError(error: PlaybackException): String = "Station temporarily offline"
 
     companion object {
         private const val TAG = "UnifiedRadioController"

@@ -79,6 +79,7 @@ data class RadioControllerState(
     val frequencyMhz: Float = 98.3f,
     val currentStation: RadioStation? = null,
     val liveMetadataTitle: String? = null,
+    val audioQualitySpec: String? = null,
     val errorMessage: String? = null,
     val errorEventId: Long = 0L,
     val offlineStatus: OfflineHardwareStatus = OfflineHardwareStatus(),

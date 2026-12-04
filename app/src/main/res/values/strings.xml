@@ -84,4 +84,42 @@
     <!-- Error / Snackbar -->
     <string name="error_stream_unavailable">Station temporarily offline</string>
     <string name="error_retry">Retry</string>
+
+    <!-- Player Redesign & New Features -->
+    <string name="badge_live">LIVE</string>
+    <string name="badge_fm">FM</string>
+    <string name="cd_toggle_mode">Switch between Online and Offline FM mode</string>
+    <string name="cd_shuffle_station">Play random station</string>
+    <string name="cd_volume_slider">Media volume</string>
+    <string name="cd_volume_down">Lower volume</string>
+    <string name="cd_volume_up">Higher volume</string>
+    <string name="cd_stream_info">Live stream details</string>
+    <string name="cd_sleep_timer">Sleep timer</string>
+    <string name="quality_fm_hardware">FM • Hardware</string>
+
+    <!-- Sleep Timer Sheet -->
+    <string name="sleep_timer_title">Sleep Timer</string>
+    <string name="sleep_timer_subtitle">Smoothly fades volume over the final 5 seconds before pausing.</string>
+    <string name="sleep_timer_active_label">Pausing in %1$s</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_15m">15m</string>
+    <string name="sleep_timer_30m">30m</string>
+    <string name="sleep_timer_45m">45m</string>
+    <string name="sleep_timer_60m">60m</string>
+
+    <!-- Stream Details Sheet -->
+    <string name="stream_info_title">Stream Details</string>
+    <string name="stream_info_now_playing">Now Playing (ICY)</string>
+    <string name="stream_info_no_icy">Live broadcast metadata unavailable for this station</string>
+    <string name="stream_info_quality">Audio Stream</string>
+    <string name="stream_info_source">Stream URL</string>
+    <string name="stream_info_language">Language</string>
+    <string name="stream_info_location">Region</string>
+
+    <!-- Custom Stream URL -->
+    <string name="custom_stream_title">Add Custom Stream URL</string>
+    <string name="custom_stream_name_hint">Station name (e.g., Local FM)</string>
+    <string name="custom_stream_url_hint">https://example.com/stream.mp3 or .m3u8</string>
+    <string name="custom_stream_add_play">Add &amp; Play</string>
+    <string name="custom_stream_invalid_url">Enter a valid http:// or https:// audio stream URL</string>
 </resources>

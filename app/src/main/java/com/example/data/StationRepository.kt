@@ -19,8 +19,11 @@ object StationRepository {
 
     private const val PREFS_NAME = "wavefm_indian_station_cache"
     private const val KEY_CACHED_STATIONS = "cached_indian_stations_json"
+    private const val KEY_CUSTOM_STATIONS = "custom_stations_json"
     private const val KEY_CACHE_TIMESTAMP = "cached_indian_stations_ts"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
+
+    private val customStationsList = mutableListOf<RadioStation>()
 
     val categories: List<String> = listOf(
         "Bollywood",
@@ -181,15 +184,25 @@ object StationRepository {
     ) = withContext(Dispatchers.IO) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val cachedJson = prefs.getString(KEY_CACHED_STATIONS, null)
+        val customJson = prefs.getString(KEY_CUSTOM_STATIONS, null)
         val cachedTs = prefs.getLong(KEY_CACHE_TIMESTAMP, 0L)
+
+        synchronized(customStationsList) {
+            customStationsList.clear()
+            if (!customJson.isNullOrBlank()) {
+                customStationsList.addAll(IndianRadioApiClient.deserializeCachedStations(customJson))
+            }
+        }
 
         var hasValidCache = false
         if (!cachedJson.isNullOrBlank()) {
             val cachedList = IndianRadioApiClient.deserializeCachedStations(cachedJson)
             if (cachedList.isNotEmpty()) {
-                _stationsFlow.value = cachedList
+                _stationsFlow.value = mergeWithCustomStations(cachedList)
                 hasValidCache = true
             }
+        } else if (customStationsList.isNotEmpty()) {
+            _stationsFlow.value = mergeWithCustomStations(fallbackStations)
         }
 
         val isStale = (System.currentTimeMillis() - cachedTs) > CACHE_TTL_MS
@@ -202,7 +215,7 @@ object StationRepository {
             val liveStations = IndianRadioApiClient.fetchLiveIndianStations()
             if (liveStations.isNotEmpty()) {
                 val merged = mergeWithFallbackAnchors(liveStations)
-                _stationsFlow.value = merged
+                _stationsFlow.value = mergeWithCustomStations(merged)
                 prefs.edit()
                     .putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(merged))
                     .putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
@@ -211,6 +224,51 @@ object StationRepository {
         } finally {
             _isLoadingLive.value = false
         }
+    }
+
+    suspend fun addCustomStation(
+        context: Context,
+        name: String,
+        streamUrl: String,
+    ): RadioStation = withContext(Dispatchers.IO) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val usedSteps = _stationsFlow.value.map { FmBandConfig.frequencyToStep(it.frequencyMhz) }.toSet()
+        var chosenFreq = 107.9f
+        for (step in FmBandConfig.TOTAL_STEPS downTo 0) {
+            if (step !in usedSteps) {
+                chosenFreq = FmBandConfig.stepToFrequency(step)
+                break
+            }
+        }
+        val station = RadioStation(
+            id = "custom_${System.currentTimeMillis()}",
+            name = name.trim(),
+            frequencyMhz = chosenFreq,
+            streamUrl = streamUrl.trim(),
+            genre = "Indie",
+            location = "Custom, IN",
+            bitrateLabel = if (streamUrl.contains(".m3u8", ignoreCase = true)) "HLS Stream" else "Custom Stream",
+            language = "Custom",
+        )
+        val snapshotCustom: List<RadioStation>
+        synchronized(customStationsList) {
+            customStationsList.removeAll { it.streamUrl.equals(station.streamUrl, ignoreCase = true) }
+            customStationsList.add(station)
+            snapshotCustom = customStationsList.toList()
+        }
+        prefs.edit()
+            .putString(KEY_CUSTOM_STATIONS, IndianRadioApiClient.serializeStations(snapshotCustom))
+            .apply()
+        _stationsFlow.value = mergeWithCustomStations(_stationsFlow.value)
+        station
+    }
+
+    private fun mergeWithCustomStations(base: List<RadioStation>): List<RadioStation> {
+        val customs = synchronized(customStationsList) { customStationsList.toList() }
+        if (customs.isEmpty()) return base.sortedBy { it.frequencyMhz }
+        val customUrls = customs.map { it.streamUrl.lowercase() }.toSet()
+        val filteredBase = base.filter { it.streamUrl.lowercase() !in customUrls }
+        return (filteredBase + customs).sortedBy { it.frequencyMhz }
     }
 
     /**
