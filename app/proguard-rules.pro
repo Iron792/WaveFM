@@ -1,8 +1,8 @@
 # WaveFM R8 / ProGuard optimization rules
 
 # Keep MediaSessionService entry point and audio engine classes referenced via manifest/reflection
--keep class com.example.audio.WaveFmPlaybackService { *; }
--keep class com.example.MainActivity { *; }
+-keep class com.ironic7.wavefm.audio.WaveFmPlaybackService { *; }
+-keep class com.ironic7.wavefm.MainActivity { *; }
 
 # Keep Media3 ExoPlayer, Session, HLS, Extractors, and DataSources instantiated via reflection
 -keep class androidx.media3.common.** { *; }

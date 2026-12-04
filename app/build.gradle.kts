@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.ironic7.wavefm"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.wavefm.krtvxn"
+    applicationId = "com.ironic7.wavefm"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
