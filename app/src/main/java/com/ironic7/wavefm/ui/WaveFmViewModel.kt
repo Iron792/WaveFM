@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.ironic7.wavefm.audio.RadioController
 import com.ironic7.wavefm.audio.SystemVolumeMonitor
 import com.ironic7.wavefm.audio.UnifiedRadioController
+import com.ironic7.wavefm.data.IndianStates
 import com.ironic7.wavefm.data.StationRepository
 import com.ironic7.wavefm.data.WaveFmPreferencesRepository
 import com.ironic7.wavefm.data.WaveFmUserPreferences
 import com.ironic7.wavefm.model.ImmutableList
+import com.ironic7.wavefm.model.ImmutableMap
 import com.ironic7.wavefm.model.ImmutableSet
 import com.ironic7.wavefm.model.RadioControllerState
 import com.ironic7.wavefm.model.RadioMode
@@ -50,7 +52,11 @@ data class WaveFmUiState(
     val showStationsSheet: Boolean = false,
     val showSleepTimerSheet: Boolean = false,
     val showStreamInfoSheet: Boolean = false,
+    val showStatePickerSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
+    val selectedState: String = IndianStates.ALL_STATES,
+    val regionalAllStatesCount: Int = 0,
+    val stateStationCounts: ImmutableMap<String, Int> = ImmutableMap(),
     val searchQuery: String = "",
 ) {
     val isSleepTimerActive: Boolean
@@ -70,12 +76,15 @@ private data class UtilityUiState(
     val showStationsSheet: Boolean = false,
     val showSleepTimerSheet: Boolean = false,
     val showStreamInfoSheet: Boolean = false,
+    val showStatePickerSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
+    val selectedState: String = IndianStates.ALL_STATES,
     val searchQuery: String = "",
 )
 
 private data class DirectoryFilterQuery(
     val selectedGenre: String?,
+    val selectedState: String,
     val searchQuery: String,
 )
 
@@ -83,6 +92,8 @@ private data class StationDirectorySnapshot(
     val filteredStations: ImmutableList<RadioStation>,
     val favoriteCount: Int,
     val favoriteStationIds: ImmutableSet<String>,
+    val regionalAllStatesCount: Int,
+    val stateStationCounts: ImmutableMap<String, Int>,
     val isLoadingLive: Boolean,
 )
 
@@ -93,18 +104,22 @@ class WaveFmViewModel(
     private val preferencesRepository = WaveFmPreferencesRepository(application)
     private val radioController: RadioController = UnifiedRadioController(application)
     private val volumeMonitor = SystemVolumeMonitor(application)
-    private val utilityState = MutableStateFlow(UtilityUiState())
+    private val utilityState = MutableStateFlow(
+        UtilityUiState(
+            selectedState = StationRepository.getSavedSelectedState(application),
+        )
+    )
     private var sleepTimerJob: Job? = null
 
     private val directoryFilterQueryFlow = utilityState
-        .map { DirectoryFilterQuery(it.selectedGenreFilter, it.searchQuery) }
+        .map { DirectoryFilterQuery(it.selectedGenreFilter, it.selectedState, it.searchQuery) }
         .distinctUntilChanged()
 
     private val favoriteIdsFlow = preferencesRepository.preferencesFlow
         .map { it.favoriteStationIds }
         .distinctUntilChanged()
 
-    // Heavy station search/genre filtering runs off the Main thread and ONLY when directory inputs change —
+    // Heavy station search/genre/state filtering runs off the Main thread and ONLY when directory inputs change —
     // never on volume slider drags, frequency scrubs, or 1-second sleep timer ticks.
     private val directorySnapshotFlow = combine(
         StationRepository.stationsFlow,
@@ -113,16 +128,32 @@ class WaveFmViewModel(
         directoryFilterQueryFlow,
     ) { allStations, isLoadingLive, favIds, query ->
         val favoriteCount = allStations.count { it.id in favIds }
+        val regionalAllStatesCount = allStations.count {
+            it.genre.equals(StationRepository.GENRE_REGIONAL, ignoreCase = true)
+        }
+        val stateCounts = HashMap<String, Int>(IndianStates.allRegionsSorted.size)
+        for (station in allStations) {
+            if (station.state != IndianStates.NATIONAL) {
+                stateCounts[station.state] = (stateCounts[station.state] ?: 0) + 1
+            }
+        }
+
         val trimmedQuery = query.searchQuery.trim()
         val filtered = allStations.filter { station ->
             val genreMatches = when (query.selectedGenre) {
                 null -> true
                 StationRepository.FILTER_FAVORITES -> station.id in favIds
+                StationRepository.GENRE_REGIONAL -> if (query.selectedState == IndianStates.ALL_STATES) {
+                    station.genre.equals(StationRepository.GENRE_REGIONAL, ignoreCase = true)
+                } else {
+                    station.state.equals(query.selectedState, ignoreCase = true)
+                }
                 else -> station.genre.equals(query.selectedGenre, ignoreCase = true)
             }
             val queryMatches = trimmedQuery.isEmpty() ||
                 station.name.contains(trimmedQuery, ignoreCase = true) ||
                 station.location.contains(trimmedQuery, ignoreCase = true) ||
+                station.state.contains(trimmedQuery, ignoreCase = true) ||
                 station.displaySubtitle.contains(trimmedQuery, ignoreCase = true) ||
                 station.language.contains(trimmedQuery, ignoreCase = true) ||
                 station.genre.contains(trimmedQuery, ignoreCase = true) ||
@@ -135,6 +166,8 @@ class WaveFmViewModel(
             filteredStations = ImmutableList(filtered),
             favoriteCount = favoriteCount,
             favoriteStationIds = ImmutableSet(favIds),
+            regionalAllStatesCount = regionalAllStatesCount,
+            stateStationCounts = ImmutableMap(stateCounts),
             isLoadingLive = isLoadingLive,
         )
     }.flowOn(Dispatchers.Default)
@@ -398,8 +431,41 @@ class WaveFmViewModel(
         utilityState.update { it.copy(showStreamInfoSheet = false) }
     }
 
+    fun onOpenStatePickerSheet() {
+        utilityState.update { it.copy(showStatePickerSheet = true) }
+    }
+
+    fun onDismissStatePickerSheet() {
+        utilityState.update { it.copy(showStatePickerSheet = false) }
+    }
+
+    fun onSelectState(stateName: String) {
+        val persisted = StationRepository.saveSelectedState(getApplication(), stateName)
+        utilityState.update {
+            it.copy(
+                selectedState = persisted,
+                showStatePickerSheet = false,
+            )
+        }
+        if (persisted != IndianStates.ALL_STATES) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    StationRepository.fetchAndCacheStateStations(getApplication(), persisted)
+                }
+            }
+        }
+    }
+
     fun onSelectGenreFilter(genre: String?) {
         utilityState.update { it.copy(selectedGenreFilter = genre) }
+        val activeState = utilityState.value.selectedState
+        if (genre == StationRepository.GENRE_REGIONAL && activeState != IndianStates.ALL_STATES) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    StationRepository.fetchAndCacheStateStations(getApplication(), activeState)
+                }
+            }
+        }
     }
 
     fun onSearchQueryChanged(query: String) {
@@ -443,7 +509,11 @@ class WaveFmViewModel(
             showStationsSheet = utility.showStationsSheet,
             showSleepTimerSheet = utility.showSleepTimerSheet,
             showStreamInfoSheet = utility.showStreamInfoSheet,
+            showStatePickerSheet = utility.showStatePickerSheet,
             selectedGenreFilter = utility.selectedGenreFilter,
+            selectedState = utility.selectedState,
+            regionalAllStatesCount = directory.regionalAllStatesCount,
+            stateStationCounts = directory.stateStationCounts,
             searchQuery = utility.searchQuery,
         )
     }

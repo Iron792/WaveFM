@@ -10,14 +10,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Hybrid Indian Radio Directory repository:
- * - Instant startup via curated Indian fallback stations + Bhopal regional catalog + SharedPreferences JSON cache
- * - Dynamic background refresh from Radio Browser API (with mirror fallback and live stream resolution)
- * - Strictly additive merge: never removes existing curated, live, favorite, or custom stations
+ * - Instant startup via curated Indian fallback stations + Bhopal regional catalog +
+ *   All-India 36-State/UT regional fallbacks + SharedPreferences JSON cache
+ * - Dynamic background refresh from Radio Browser API (with mirror fallback, live Bhopal
+ *   stream resolution, and on-demand per-state fetching)
+ * - Strictly additive merge: never removes existing curated, Bhopal, live, favorite, or custom stations
  */
 object StationRepository {
 
@@ -25,11 +28,16 @@ object StationRepository {
     private const val KEY_CACHED_STATIONS = "cached_indian_stations_json"
     private const val KEY_CUSTOM_STATIONS = "custom_stations_json"
     private const val KEY_CACHE_TIMESTAMP = "cached_indian_stations_ts"
+    private const val KEY_SELECTED_STATE = "selected_region_state"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
+    private const val MIN_STATIONS_BEFORE_STATE_FETCH = 5
 
     private val customStationsList = mutableListOf<RadioStation>()
+    private val fetchedStatesThisSession: MutableSet<String> =
+        Collections.synchronizedSet(HashSet())
 
     const val FILTER_FAVORITES: String = "__FAVORITES__"
+    const val GENRE_REGIONAL: String = "Regional"
 
     val stationOrderComparator: Comparator<RadioStation> = compareBy<RadioStation>(
         { it.band.ordinal },
@@ -43,7 +51,7 @@ object StationRepository {
         "Indie",
         "Retro",
         "News",
-        "Regional",
+        GENRE_REGIONAL,
         "Devotional",
         "Chill",
     )
@@ -58,6 +66,7 @@ object StationRepository {
             location = "Mumbai, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Maharashtra",
         ),
         RadioStation(
             id = "big_fm_927",
@@ -68,6 +77,7 @@ object StationRepository {
             location = "Mumbai, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Maharashtra",
         ),
         RadioStation(
             id = "red_fm_935",
@@ -78,6 +88,7 @@ object StationRepository {
             location = "New Delhi, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Delhi",
         ),
         RadioStation(
             id = "air_fm_rainbow",
@@ -88,6 +99,7 @@ object StationRepository {
             location = "New Delhi, IN",
             bitrateLabel = "64 kbps HLS",
             language = "Hindi, English",
+            state = "Delhi",
         ),
         RadioStation(
             id = "bollywood_retro_950",
@@ -98,6 +110,7 @@ object StationRepository {
             location = "Mumbai, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Maharashtra",
         ),
         RadioStation(
             id = "radio_mirchi_983",
@@ -108,6 +121,7 @@ object StationRepository {
             location = "Mumbai, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Maharashtra",
         ),
         RadioStation(
             id = "air_fm_gold",
@@ -118,6 +132,7 @@ object StationRepository {
             location = "New Delhi, IN",
             bitrateLabel = "64 kbps HLS",
             language = "Hindi, English",
+            state = "Delhi",
         ),
         RadioStation(
             id = "vividh_bharati",
@@ -128,6 +143,7 @@ object StationRepository {
             location = "Mumbai, IN",
             bitrateLabel = "HLS Stream",
             language = "Hindi",
+            state = "Maharashtra",
         ),
         RadioStation(
             id = "air_bhopal",
@@ -138,6 +154,7 @@ object StationRepository {
             location = "Bhopal, IN",
             bitrateLabel = "HLS Stream",
             language = "Hindi",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "ishq_chill_1040",
@@ -148,6 +165,7 @@ object StationRepository {
             location = "Bengaluru, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi, English",
+            state = "Karnataka",
         ),
         RadioStation(
             id = "bhakti_sagar_1056",
@@ -158,6 +176,7 @@ object StationRepository {
             location = "Varanasi, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
+            state = "Uttar Pradesh",
         ),
         RadioStation(
             id = "punjabi_beats_1072",
@@ -168,6 +187,7 @@ object StationRepository {
             location = "Chandigarh, IN",
             bitrateLabel = "128 kbps MP3",
             language = "Punjabi",
+            state = "Chandigarh",
         ),
     )
 
@@ -186,6 +206,7 @@ object StationRepository {
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
             subtitleOverride = "Bollywood & Pop • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_red_935",
@@ -197,6 +218,7 @@ object StationRepository {
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
             subtitleOverride = "Bollywood, Rock & Talk • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_my_fm_943",
@@ -208,6 +230,7 @@ object StationRepository {
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
             subtitleOverride = "Hindi Music, Pop & News • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_mirchi_983",
@@ -219,6 +242,7 @@ object StationRepository {
             bitrateLabel = "128 kbps MP3",
             language = "Hindi",
             subtitleOverride = "Bollywood & Popular • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_vividh_bharati_1035",
@@ -230,6 +254,7 @@ object StationRepository {
             bitrateLabel = "64 kbps HLS",
             language = "Hindi",
             subtitleOverride = "Classic Songs & Old Hits • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_gyan_vani_1042",
@@ -241,6 +266,7 @@ object StationRepository {
             bitrateLabel = "HLS Stream",
             language = "Hindi, English",
             subtitleOverride = "Educational & Community • Bhopal, IN",
+            state = "Madhya Pradesh",
         ),
         RadioStation(
             id = "bhopal_akashvani_1593",
@@ -254,6 +280,7 @@ object StationRepository {
             subtitleOverride = "News, Talk & Indian Music • Bhopal, IN",
             band = RadioBand.AM,
             frequencyKhz = 1593,
+            state = "Madhya Pradesh",
         ),
     )
 
@@ -279,10 +306,24 @@ object StationRepository {
     val stations: List<RadioStation>
         get() = _stationsFlow.value
 
+    fun getSavedSelectedState(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stored = prefs.getString(KEY_SELECTED_STATE, IndianStates.ALL_STATES)
+            ?: IndianStates.ALL_STATES
+        return if (IndianStates.isValidRegion(stored)) stored else IndianStates.ALL_STATES
+    }
+
+    fun saveSelectedState(context: Context, stateName: String): String {
+        val valid = if (IndianStates.isValidRegion(stateName)) stateName else IndianStates.ALL_STATES
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit { putString(KEY_SELECTED_STATE, valid) }
+        return valid
+    }
+
     /**
      * Loads any cached Indian stations immediately from SharedPreferences, ensures curated +
-     * Bhopal stations are cleanly merged without overwriting existing entries, then refreshes
-     * from Radio Browser API if the cache is missing, stale, or [forceRefresh] is true.
+     * Bhopal + All-India regional stations are cleanly merged without overwriting existing entries,
+     * then refreshes from Radio Browser API if the cache is missing, stale, or [forceRefresh] is true.
      */
     suspend fun initializeAndRefresh(
         context: Context,
@@ -333,8 +374,9 @@ object StationRepository {
                     bhopalStations = bhopalStations,
                     candidates = liveResult.streamCandidates,
                 )
+                val existingNonCustom = _stationsFlow.value.filter { !it.id.startsWith("custom_") }
                 val mergedNonCustom = mergeDirectory(
-                    existingOrLive = liveResult.stations,
+                    existingOrLive = liveResult.stations + existingNonCustom,
                     resolvedBhopal = resolvedBhopal,
                     customs = emptyList(),
                 )
@@ -347,6 +389,53 @@ object StationRepository {
                 prefs.edit {
                     putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(mergedNonCustom))
                     putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
+                }
+            }
+        } finally {
+            _isLoadingLive.value = false
+        }
+    }
+
+    /**
+     * On-demand lightweight fetch when a user selects a specific Indian State/UT that currently
+     * has few cached stations. Results are merged additively and cached locally in SharedPreferences.
+     */
+    suspend fun fetchAndCacheStateStations(
+        context: Context,
+        stateName: String,
+    ) = withContext(Dispatchers.IO) {
+        if (stateName == IndianStates.ALL_STATES || !IndianStates.isValidRegion(stateName)) {
+            return@withContext
+        }
+        val currentStateCount = _stationsFlow.value.count {
+            it.state.equals(stateName, ignoreCase = true)
+        }
+        if (currentStateCount >= MIN_STATIONS_BEFORE_STATE_FETCH && stateName in fetchedStatesThisSession) {
+            return@withContext
+        }
+        if (!fetchedStatesThisSession.add(stateName) && currentStateCount >= MIN_STATIONS_BEFORE_STATE_FETCH) {
+            return@withContext
+        }
+
+        _isLoadingLive.value = true
+        try {
+            val stateStations = IndianRadioApiClient.fetchStationsForState(stateName)
+            if (stateStations.isNotEmpty()) {
+                val existingNonCustom = _stationsFlow.value.filter { !it.id.startsWith("custom_") }
+                val mergedNonCustom = mergeDirectory(
+                    existingOrLive = existingNonCustom + stateStations,
+                    resolvedBhopal = bhopalStations,
+                    customs = emptyList(),
+                )
+                val currentCustoms = synchronized(customStationsList) { customStationsList.toList() }
+                _stationsFlow.value = mergeDirectory(
+                    existingOrLive = mergedNonCustom,
+                    resolvedBhopal = bhopalStations,
+                    customs = currentCustoms,
+                )
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit {
+                    putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(mergedNonCustom))
                 }
             }
         } finally {
@@ -380,6 +469,7 @@ object StationRepository {
             location = "Custom, IN",
             bitrateLabel = if (streamUrl.contains(".m3u8", ignoreCase = true)) "HLS Stream" else "Custom Stream",
             language = "Custom",
+            state = IndianStates.NATIONAL,
         )
         val snapshotCustom: List<RadioStation>
         synchronized(customStationsList) {
@@ -400,16 +490,18 @@ object StationRepository {
 
     /**
      * Additive, non-destructive merge across existing curated stations, Bhopal stations,
-     * dynamically fetched Radio Browser stations, and user-added custom streams.
-     * Deduplicates strictly by exact station ID or exact normalized station name.
+     * All-India regional fallbacks, dynamically fetched Radio Browser stations, and
+     * user-added custom streams. Deduplicates strictly by exact ID or exact normalized name.
      */
     internal fun mergeDirectory(
         existingOrLive: List<RadioStation>,
         resolvedBhopal: List<RadioStation> = bhopalStations,
         customs: List<RadioStation> = emptyList(),
     ): List<RadioStation> {
+        val regionalFallbacks = IndianStates.curatedRegionalFallbacks
         val merged = ArrayList<RadioStation>(
-            fallbackStations.size + resolvedBhopal.size + existingOrLive.size + customs.size
+            fallbackStations.size + resolvedBhopal.size + regionalFallbacks.size +
+                existingOrLive.size + customs.size
         )
         val seenIds = HashSet<String>()
         val seenNames = HashSet<String>()
@@ -426,7 +518,7 @@ object StationRepository {
         // 1. Preserve all existing curated Indian stations untouched
         fallbackStations.forEach(::appendIfUnique)
 
-        // 2. Append all 7 Bhopal stations (using any dynamically resolved live streams if present)
+        // 2. Append all 7 Bhopal stations (preserving any dynamically resolved live streams)
         val cachedBhopalById = existingOrLive
             .filter { it.id.startsWith("bhopal_") }
             .associateBy { it.id }
@@ -441,10 +533,13 @@ object StationRepository {
             appendIfUnique(preferred)
         }
 
-        // 3. Append all live / cached Radio Browser stations (skipping exact ID/name duplicates only)
+        // 3. Append All-India regional fallback stations covering all 28 States & 8 UTs
+        regionalFallbacks.forEach(::appendIfUnique)
+
+        // 4. Append all live / cached Radio Browser stations (skipping exact ID/name duplicates only)
         existingOrLive.forEach(::appendIfUnique)
 
-        // 4. Preserve all user-added custom streams
+        // 5. Preserve all user-added custom streams
         customs.forEach(::appendIfUnique)
 
         return merged.sortedWith(stationOrderComparator)

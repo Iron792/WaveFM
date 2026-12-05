@@ -12,6 +12,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -27,15 +28,18 @@ object IndianRadioApiClient {
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 10_000
 
-    private val ENDPOINTS = listOf(
-        "https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=100",
-        "https://at1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=100",
+    private val MIRROR_HOSTS = listOf(
+        "https://de1.api.radio-browser.info",
+        "https://at1.api.radio-browser.info",
     )
 
-    private val BHOPAL_SEARCH_ENDPOINTS = listOf(
-        "https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&name=bhopal&hidebroken=true&order=clickcount&reverse=true&limit=20",
-        "https://at1.api.radio-browser.info/json/stations/search?countrycode=IN&name=bhopal&hidebroken=true&order=clickcount&reverse=true&limit=20",
-    )
+    private val ENDPOINTS = MIRROR_HOSTS.map { host ->
+        "$host/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=200"
+    }
+
+    private val BHOPAL_SEARCH_ENDPOINTS = MIRROR_HOSTS.map { host ->
+        "$host/json/stations/search?countrycode=IN&name=bhopal&hidebroken=true&order=clickcount&reverse=true&limit=20"
+    }
 
     private val FREQ_REGEX = Regex("""\b(8[7-9]|9\d|10[0-8])\.\d\b""")
 
@@ -97,6 +101,56 @@ object IndianRadioApiClient {
             streamCandidates = candidates,
         )
     }
+
+    /**
+     * On-demand lightweight fetch for a specific Indian State or Union Territory:
+     * queries `search?countrycode=IN&state=<STATE>&hidebroken=true&limit=30`, with
+     * automatic fallback to `name`/`tag` matching the state or its primary language.
+     */
+    suspend fun fetchStationsForState(stateName: String): List<RadioStation> = withContext(Dispatchers.IO) {
+        if (stateName == IndianStates.ALL_STATES || stateName == IndianStates.NATIONAL) {
+            return@withContext emptyList()
+        }
+        val hint = IndianStates.searchHints[stateName]
+        val encodedState = urlEncode(hint?.apiStateQuery ?: stateName)
+
+        val collected = LinkedHashMap<String, RadioStation>()
+
+        fun mergeParsed(json: String?) {
+            if (json.isNullOrBlank()) return
+            parseRadioBrowserJson(json, forcedState = stateName).forEach { station ->
+                collected.putIfAbsent(station.streamUrl.lowercase(Locale.US), station)
+            }
+        }
+
+        // 1. Primary query by Radio Browser `state` parameter
+        mergeParsed(fetchFirstMirror("/json/stations/search?countrycode=IN&state=$encodedState&hidebroken=true&order=clickcount&reverse=true&limit=30"))
+
+        // 2. Fallback query by state/city name if sparse
+        if (collected.size < 4 && hint != null) {
+            val encodedName = urlEncode(hint.fallbackName)
+            mergeParsed(fetchFirstMirror("/json/stations/search?countrycode=IN&name=$encodedName&hidebroken=true&order=clickcount&reverse=true&limit=25"))
+        }
+
+        // 3. Fallback query by primary regional language tag if still sparse
+        if (collected.size < 4 && hint != null && hint.fallbackTag != "hindi" && hint.fallbackTag != "english") {
+            val encodedTag = urlEncode(hint.fallbackTag)
+            mergeParsed(fetchFirstMirror("/json/stations/search?countrycode=IN&tag=$encodedTag&hidebroken=true&order=clickcount&reverse=true&limit=25"))
+        }
+
+        collected.values.toList()
+    }
+
+    private fun fetchFirstMirror(pathAndQuery: String): String? {
+        for (host in MIRROR_HOSTS) {
+            val result = fetchJsonString("$host$pathAndQuery")
+            if (result != null) return result
+        }
+        return null
+    }
+
+    private fun urlEncode(value: String): String =
+        runCatching { URLEncoder.encode(value, "UTF-8") }.getOrDefault(value.replace(" ", "%20"))
 
     /**
      * Dynamically matches verified active Radio Browser `url_resolved` streams (MP3/AAC/HLS)
@@ -286,7 +340,10 @@ object IndianRadioApiClient {
         }
     }
 
-    internal fun parseRadioBrowserJson(jsonText: String): List<RadioStation> {
+    internal fun parseRadioBrowserJson(
+        jsonText: String,
+        forcedState: String? = null,
+    ): List<RadioStation> {
         val rawArray = runCatching { JSONArray(jsonText) }.getOrNull() ?: return emptyList()
 
         data class RawStation(
@@ -297,6 +354,7 @@ object IndianRadioApiClient {
             val location: String,
             val bitrateLabel: String,
             val language: String,
+            val state: String,
             val explicitFreq: Float?,
         )
 
@@ -324,15 +382,27 @@ object IndianRadioApiClient {
             if (!seenUrls.add(normalizedUrl) || !seenNames.add(normalizedName)) continue
 
             val tags = item.optString("tags", "")
-            val state = item.optString("state", "")
+            val rawState = item.optString("state", "")
             val rawLanguage = item.optString("language", "")
             val bitrate = item.optInt("bitrate", 0)
 
             val uuid = item.optString("stationuuid", "")
                 .ifBlank { "in_${normalizedName.hashCode().toUInt()}" }
             val genre = classifyIndianGenre(rawName, tags, rawLanguage)
-            val location = formatIndianLocation(state, rawName, tags)
+            val location = formatIndianLocation(rawState, rawName, tags)
             val language = formatLanguage(rawLanguage, tags, rawName)
+            val normalizedState = forcedState ?: IndianStates.normalizeIndianState(
+                rawState = rawState,
+                name = rawName,
+                tags = tags,
+                language = rawLanguage,
+                location = location,
+            )
+            val resolvedLocation = if (location == "India" && normalizedState != IndianStates.NATIONAL) {
+                "$normalizedState, IN"
+            } else {
+                location
+            }
             val bitrateLabel = buildBitrateLabel(bitrate, codec, isHls, resolvedUrl)
             val explicitFreq = extractFrequency(rawName) ?: extractFrequency(tags)
 
@@ -341,9 +411,10 @@ object IndianRadioApiClient {
                 name = rawName,
                 streamUrl = resolvedUrl,
                 genre = genre,
-                location = location,
+                location = resolvedLocation,
                 bitrateLabel = bitrateLabel,
                 language = language,
+                state = normalizedState,
                 explicitFreq = explicitFreq,
             )
         }
@@ -369,6 +440,7 @@ object IndianRadioApiClient {
                         location = raw.location,
                         bitrateLabel = raw.bitrateLabel,
                         language = raw.language,
+                        state = raw.state,
                     )
                     return@forEachIndexed
                 }
@@ -398,6 +470,7 @@ object IndianRadioApiClient {
                 location = raw.location,
                 bitrateLabel = raw.bitrateLabel,
                 language = raw.language,
+                state = raw.state,
             )
         }
 
@@ -416,6 +489,7 @@ object IndianRadioApiClient {
                 put("location", station.location)
                 put("bitrateLabel", station.bitrateLabel)
                 put("language", station.language)
+                put("state", station.state)
                 if (!station.subtitleOverride.isNullOrBlank()) {
                     put("subtitleOverride", station.subtitleOverride)
                 }
@@ -447,18 +521,35 @@ object IndianRadioApiClient {
             }
             val khz = obj.optInt("frequencyKhz", -1).takeIf { it > 0 }
             val subtitleOverride = obj.optString("subtitleOverride", "").ifBlank { null }
+            val location = obj.optString("location", "India, IN").ifBlank { "India, IN" }
+            val language = obj.optString("language", "Hindi").ifBlank { "Hindi" }
+            val rawState = obj.optString("state", "").trim()
+            val resolvedState = if (rawState.isNotEmpty() &&
+                (rawState == IndianStates.NATIONAL || IndianStates.isValidRegion(rawState))
+            ) {
+                rawState
+            } else {
+                IndianStates.normalizeIndianState(
+                    rawState = rawState,
+                    name = name,
+                    tags = "",
+                    language = language,
+                    location = location,
+                )
+            }
             result += RadioStation(
                 id = id,
                 name = name,
                 frequencyMhz = freq,
                 streamUrl = url,
                 genre = obj.optString("genre", "Bollywood").ifBlank { "Bollywood" },
-                location = obj.optString("location", "India, IN").ifBlank { "India, IN" },
+                location = location,
                 bitrateLabel = obj.optString("bitrateLabel", "Live Audio"),
-                language = obj.optString("language", "Hindi").ifBlank { "Hindi" },
+                language = language,
                 subtitleOverride = subtitleOverride,
                 band = band,
                 frequencyKhz = khz,
+                state = resolvedState,
             )
         }
         return result.sortedWith(StationRepository.stationOrderComparator)

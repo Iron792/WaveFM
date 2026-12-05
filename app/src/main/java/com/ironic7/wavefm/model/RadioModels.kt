@@ -16,6 +16,11 @@ data class ImmutableSet<T>(val items: Set<T> = emptySet()) {
     operator fun contains(element: T): Boolean = element in items
 }
 
+@Immutable
+data class ImmutableMap<K, V>(val entries: Map<K, V> = emptyMap()) {
+    operator fun get(key: K): V? = entries[key]
+}
+
 enum class RadioMode {
     ONLINE,
     OFFLINE,
@@ -79,6 +84,7 @@ data class RadioStation(
     val subtitleOverride: String? = null,
     val band: RadioBand = RadioBand.FM,
     val frequencyKhz: Int? = null,
+    val state: String = "National",
 ) {
     val isAmStation: Boolean
         get() = band == RadioBand.AM && frequencyKhz != null
@@ -104,8 +110,9 @@ data class RadioStation(
         get() = if (isAmStation) "AM • kHz" else "FM • MHz"
 
     /**
-     * Clean subtitle that preserves explicit curated subtitles, or replaces generic/redundant
-     * locations ("India", "India, IN", blank) with the station's primary language or "Live".
+     * Clean subtitle that preserves explicit curated subtitles, formats regional stations as
+     * "Language/Genre • City, State" (or "Regional • State, IN" when city is unavailable),
+     * and replaces generic locations with primary language or "Live".
      */
     val displaySubtitle: String
         get() {
@@ -119,6 +126,25 @@ data class RadioStation(
                 !cleanedCity.equals("India", ignoreCase = true) &&
                 !cleanedCity.equals("IN", ignoreCase = true) &&
                 !cleanedCity.equals("Custom", ignoreCase = true)
+
+            val hasSpecificState = state.isNotBlank() &&
+                !state.equals("National", ignoreCase = true)
+
+            if (genre.equals("Regional", ignoreCase = true) && hasSpecificState) {
+                val primaryLang = language.split(",").firstOrNull()?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.equals("Custom", ignoreCase = true) }
+                val prefix = primaryLang ?: "Regional"
+                val cityPart = cleanedCity.substringBefore(",").trim()
+                val hasDistinctCity = hasSpecificLocation &&
+                    cityPart.isNotEmpty() &&
+                    !cityPart.equals(state, ignoreCase = true) &&
+                    !cleanedCity.equals(state, ignoreCase = true)
+                return if (hasDistinctCity) {
+                    "$prefix • $cityPart, $state"
+                } else {
+                    "$prefix • $state, IN"
+                }
+            }
 
             if (hasSpecificLocation) {
                 return "$genre • $location"

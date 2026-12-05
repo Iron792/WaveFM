@@ -108,4 +108,16 @@
     <string name="custom_stream_url_hint">https://example.com/stream.mp3 or .m3u8</string>
     <string name="custom_stream_add_play">Add &amp; Play</string>
     <string name="custom_stream_invalid_url">Enter a valid http:// or https:// audio stream URL</string>
+
+    <!-- All-India State & Region Selection -->
+    <string name="state_selector_label">State: %1$s</string>
+    <string name="state_picker_title">Select State / UT</string>
+    <string name="state_picker_search_placeholder">Search state or union territory…</string>
+    <string name="state_picker_all_states_subtitle">Browse regional stations across India</string>
+    <string name="state_picker_section_states">States (%1$d)</string>
+    <string name="state_picker_section_uts">Union Territories (%1$d)</string>
+    <string name="state_picker_empty">No matching states or union territories</string>
+    <string name="cd_select_state">Choose Indian state or union territory</string>
+    <string name="settings_region_title">Default Region / State</string>
+    <string name="settings_region_subtitle">Preferred home state for Regional radio</string>
 </resources>

@@ -463,4 +463,73 @@ object WaveFmIcons {
             }
         }.build()
     }
+
+    val LocationPin: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LocationPin",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(21f, 10f)
+                curveTo(21f, 17f, 12f, 22f, 12f, 22f)
+                curveTo(12f, 22f, 3f, 17f, 3f, 10f)
+                arcToRelative(9f, 9f, 0f, true, true, 18f, 0f)
+                close()
+                moveTo(12f, 13f)
+                arcToRelative(3f, 3f, 0f, true, false, 0f, -6f)
+                arcToRelative(3f, 3f, 0f, true, false, 0f, 6f)
+                close()
+            }
+        }.build()
+    }
+
+    val ExpandMore: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ExpandMore",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6f, 9f)
+                lineTo(12f, 15f)
+                lineTo(18f, 9f)
+            }
+        }.build()
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChevronRight",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 6f)
+                lineTo(15f, 12f)
+                lineTo(9f, 18f)
+            }
+        }.build()
+    }
 }
