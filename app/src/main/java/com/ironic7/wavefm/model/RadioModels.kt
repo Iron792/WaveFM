@@ -61,6 +61,11 @@ object FmBandConfig {
         String.format(Locale.US, "%.1f", snapFrequency(frequencyMhz))
 }
 
+enum class RadioBand {
+    FM,
+    AM,
+}
+
 @Immutable
 data class RadioStation(
     val id: String,
@@ -71,16 +76,41 @@ data class RadioStation(
     val location: String,
     val bitrateLabel: String,
     val language: String = "Hindi",
+    val subtitleOverride: String? = null,
+    val band: RadioBand = RadioBand.FM,
+    val frequencyKhz: Int? = null,
 ) {
+    val isAmStation: Boolean
+        get() = band == RadioBand.AM && frequencyKhz != null
+
     val frequencyLabel: String
-        get() = FmBandConfig.formatFrequency(frequencyMhz)
+        get() = if (isAmStation) {
+            "$frequencyKhz kHz"
+        } else {
+            FmBandConfig.formatFrequency(frequencyMhz)
+        }
+
+    val displayFrequencyNumber: String
+        get() = if (isAmStation) {
+            frequencyKhz.toString()
+        } else {
+            FmBandConfig.formatFrequency(frequencyMhz)
+        }
+
+    val displayFrequencyUnit: String
+        get() = if (isAmStation) "kHz" else "MHz"
+
+    val bandBadgeLabel: String
+        get() = if (isAmStation) "AM • kHz" else "FM • MHz"
 
     /**
-     * Clean subtitle that replaces generic/redundant locations ("India", "India, IN", blank)
-     * with the station's primary language or "Live".
+     * Clean subtitle that preserves explicit curated subtitles, or replaces generic/redundant
+     * locations ("India", "India, IN", blank) with the station's primary language or "Live".
      */
     val displaySubtitle: String
         get() {
+            subtitleOverride?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+
             val cleanedCity = location.trim()
                 .removeSuffix(", IN")
                 .removeSuffix(",IN")
@@ -126,6 +156,16 @@ data class RadioControllerState(
     val isBuffering: Boolean
         get() = playbackState == PlaybackState.BUFFERING || playbackState == PlaybackState.SEEKING
 
+    val isCurrentStationAm: Boolean
+        get() = mode == RadioMode.ONLINE && currentStation?.isAmStation == true
+
+    val isFmSliderEnabled: Boolean
+        get() = !isCurrentStationAm
+
     val formattedFrequency: String
-        get() = FmBandConfig.formatFrequency(frequencyMhz)
+        get() = if (isCurrentStationAm) {
+            currentStation!!.displayFrequencyNumber
+        } else {
+            FmBandConfig.formatFrequency(frequencyMhz)
+        }
 }

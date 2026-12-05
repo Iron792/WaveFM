@@ -792,6 +792,7 @@ private fun StationDirectoryRow(
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }

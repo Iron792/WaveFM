@@ -191,8 +191,9 @@ object StationArtworkGenerator {
         frequencyLabel: String,
         genre: String,
         stationName: String,
+        unitCaption: String = "FM • MHz",
     ): ByteArray {
-        val cacheKey = "${frequencyLabel}_${genre.lowercase(Locale.US)}"
+        val cacheKey = "${frequencyLabel}_${unitCaption}_${genre.lowercase(Locale.US)}"
         artworkCache.get(cacheKey)?.let { return it }
 
         val bytes = synchronized(drawLock) {
@@ -237,9 +238,9 @@ object StationArtworkGenerator {
                 // Bold tabular frequency numeral centerpiece (e.g., "98.3")
                 canvas.drawText(frequencyLabel, cx, cy + 36f, freqPaint)
 
-                // MHz unit caption
+                // Band / unit caption (e.g. "FM • MHz" or "AM • kHz")
                 unitPaint.color = palette.accentArgb
-                canvas.drawText("FM • MHz", cx, cy + 78f, unitPaint)
+                canvas.drawText(unitCaption, cx, cy + 78f, unitPaint)
 
                 // Subtle FM scale tick bars along bottom edge
                 val startX = 48f

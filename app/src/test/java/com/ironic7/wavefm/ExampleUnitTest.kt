@@ -3,8 +3,13 @@ package com.ironic7.wavefm
 import com.ironic7.wavefm.data.IndianRadioApiClient
 import com.ironic7.wavefm.data.StationRepository
 import com.ironic7.wavefm.model.FmBandConfig
+import com.ironic7.wavefm.model.RadioBand
+import com.ironic7.wavefm.model.RadioControllerState
+import com.ironic7.wavefm.model.RadioMode
+import com.ironic7.wavefm.model.RadioStation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,13 +24,153 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `indian station fallback spans FM band and wraps next and previous`() {
-        val stations = StationRepository.fallbackStations
-        assertTrue(stations.isNotEmpty())
-        assertTrue(stations.all { it.location.endsWith(", IN") })
-        assertTrue(stations.all { it.frequencyMhz in FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ })
-        assertEquals(stations.first(), StationRepository.nextStation(stations.last().frequencyMhz))
-        assertEquals(stations.last(), StationRepository.previousStation(stations.first().frequencyMhz))
+    fun `indian station directory preserves all curated stations and wraps next and previous`() {
+        val fallback = StationRepository.fallbackStations
+        val active = StationRepository.stations
+        assertTrue(fallback.isNotEmpty())
+        assertTrue(fallback.all { it.location.endsWith(", IN") })
+        assertTrue(fallback.all { it.frequencyMhz in FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ })
+
+        // Every original curated station must remain present in the merged directory
+        fallback.forEach { original ->
+            assertTrue(
+                "Missing curated station ${original.id}",
+                active.any { it.id == original.id },
+            )
+        }
+
+        // ID-aware next/previous wraps cleanly across FM + AM stations without skipping
+        val last = active.last()
+        val first = active.first()
+        assertEquals(first, StationRepository.nextStation(last.id, last.frequencyMhz))
+        assertEquals(last, StationRepository.previousStation(first.id, first.frequencyMhz))
+    }
+
+    @Test
+    fun `all 7 Bhopal stations are merged cleanly with exact metadata, AM 1593 kHz safety, and search support`() {
+        val active = StationRepository.stations
+        val expectedBhopalNames = listOf(
+            "BIG 92.7 FM (Bhopal)",
+            "93.5 Red FM (Bhopal)",
+            "94.3 MY FM (Bhopal)",
+            "Radio Mirchi 98.3 FM (Bhopal)",
+            "Vividh Bharati (Akashvani)",
+            "Gyan Vani 104.2 FM",
+            "Akashvani Bhopal (All India Radio)",
+        )
+
+        val bhopalSearchResults = active.filter { station ->
+            station.name.contains("Bhopal", ignoreCase = true) ||
+                station.location.contains("Bhopal", ignoreCase = true) ||
+                station.displaySubtitle.contains("Bhopal", ignoreCase = true)
+        }
+
+        expectedBhopalNames.forEach { expectedName ->
+            val match = bhopalSearchResults.firstOrNull { it.name == expectedName }
+            assertNotNull("Expected Bhopal station missing from search: $expectedName", match)
+            assertEquals("Bhopal, IN", match!!.location)
+            assertTrue(match.displaySubtitle.endsWith("Bhopal, IN"))
+        }
+
+        // Verify AM 1593 kHz station formatting & FM slider lock safety
+        val amStation = active.first { it.id == "bhopal_akashvani_1593" }
+        assertTrue(amStation.isAmStation)
+        assertEquals(RadioBand.AM, amStation.band)
+        assertEquals(1593, amStation.frequencyKhz)
+        assertEquals("1593 kHz", amStation.frequencyLabel)
+        assertEquals("1593", amStation.displayFrequencyNumber)
+        assertEquals("kHz", amStation.displayFrequencyUnit)
+        assertTrue(amStation.frequencyMhz in FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ)
+
+        val amState = RadioControllerState(
+            mode = RadioMode.ONLINE,
+            currentStation = amStation,
+            frequencyMhz = amStation.frequencyMhz,
+        )
+        assertTrue(amState.isCurrentStationAm)
+        assertFalse(amState.isFmSliderEnabled)
+        assertEquals("1593", amState.formattedFrequency)
+
+        // Verify Offline FM tuning snaps/highlights all 6 Bhopal FM frequencies
+        val expectedOfflineFm = mapOf(
+            92.7f to "BIG 92.7 FM (Bhopal)",
+            93.5f to "93.5 Red FM (Bhopal)",
+            94.3f to "94.3 MY FM (Bhopal)",
+            98.3f to "Radio Mirchi 98.3 FM (Bhopal)",
+            103.5f to "Vividh Bharati (Akashvani)",
+            104.2f to "Gyan Vani 104.2 FM",
+        )
+        expectedOfflineFm.forEach { (freq, expectedName) ->
+            val matched = StationRepository.findOfflineFmStation(freq)
+            assertNotNull("Offline FM match missing for $freq MHz", matched)
+            assertEquals(expectedName, matched!!.name)
+        }
+    }
+
+    @Test
+    fun `dynamic Radio Browser stream matching and additive merge preserve existing and custom streams`() {
+        val candidates = listOf(
+            IndianRadioApiClient.LiveStreamCandidate(
+                name = "Akashvani Bhopal Live",
+                tags = "news,akashvani,bhopal",
+                state = "Madhya Pradesh",
+                streamUrl = "https://live.example.in/air_bhopal.m3u8",
+                bitrateLabel = "64 kbps HLS",
+                clickCount = 1200,
+            ),
+            IndianRadioApiClient.LiveStreamCandidate(
+                name = "94.3 MY FM Bhopal",
+                tags = "hindi,bollywood,bhopal",
+                state = "Madhya Pradesh",
+                streamUrl = "https://live.example.in/myfm_bhopal.mp3",
+                bitrateLabel = "128 kbps MP3",
+                clickCount = 950,
+            ),
+        )
+
+        val resolvedBhopal = IndianRadioApiClient.resolveBhopalStreams(
+            bhopalStations = StationRepository.bhopalStations,
+            candidates = candidates,
+        )
+        assertEquals(
+            "https://live.example.in/air_bhopal.m3u8",
+            resolvedBhopal.first { it.id == "bhopal_akashvani_1593" }.streamUrl,
+        )
+        assertEquals(
+            "https://live.example.in/myfm_bhopal.mp3",
+            resolvedBhopal.first { it.id == "bhopal_my_fm_943" }.streamUrl,
+        )
+
+        val custom = RadioStation(
+            id = "custom_1",
+            name = "My Custom Stream",
+            frequencyMhz = 107.9f,
+            streamUrl = "https://custom.example.in/stream.mp3",
+            genre = "Indie",
+            location = "Custom, IN",
+            bitrateLabel = "Custom Stream",
+            language = "Custom",
+        )
+        val liveExtra = RadioStation(
+            id = "live_extra_1",
+            name = "Indore Classic FM",
+            frequencyMhz = 96.7f,
+            streamUrl = "https://live.example.in/indore.mp3",
+            genre = "Retro",
+            location = "Indore, IN",
+            bitrateLabel = "128 kbps MP3",
+            language = "Hindi",
+        )
+
+        val merged = StationRepository.mergeDirectory(
+            existingOrLive = listOf(liveExtra),
+            resolvedBhopal = resolvedBhopal,
+            customs = listOf(custom),
+        )
+        assertTrue(merged.any { it.id == "custom_1" })
+        assertTrue(merged.any { it.id == "live_extra_1" })
+        assertTrue(merged.any { it.id == "radio_city_911" })
+        assertTrue(merged.any { it.id == "bhopal_akashvani_1593" })
     }
 
     @Test

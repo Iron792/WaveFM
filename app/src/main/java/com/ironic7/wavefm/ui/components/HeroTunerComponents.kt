@@ -152,9 +152,13 @@ fun HeroTunerCard(
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     }
 
-    val frequencyFraction = remember(radio.frequencyMhz) {
-        ((radio.frequencyMhz - FmBandConfig.MIN_FREQ_MHZ) /
-            (FmBandConfig.MAX_FREQ_MHZ - FmBandConfig.MIN_FREQ_MHZ)).coerceIn(0f, 1f)
+    val frequencyFraction = remember(radio.frequencyMhz, radio.isCurrentStationAm) {
+        if (radio.isCurrentStationAm) {
+            0.5f
+        } else {
+            ((radio.frequencyMhz - FmBandConfig.MIN_FREQ_MHZ) /
+                (FmBandConfig.MAX_FREQ_MHZ - FmBandConfig.MIN_FREQ_MHZ)).coerceIn(0f, 1f)
+        }
     }
 
     Box(
@@ -214,6 +218,7 @@ fun HeroTunerCard(
             ) {
                 HeroModeBadge(
                     mode = radio.mode,
+                    isAmStation = radio.isCurrentStationAm,
                     genre = radio.currentStation?.genre,
                     isPlaying = radio.isPlaying,
                     accentColor = animatedAccent,
@@ -248,7 +253,9 @@ fun HeroTunerCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.unit_mhz),
+                        text = stringResource(
+                            if (radio.isCurrentStationAm) R.string.unit_khz else R.string.unit_mhz
+                        ),
                         style = FrequencyMonoLabelStyle.copy(fontSize = 15.sp),
                         color = animatedAccent,
                         modifier = Modifier.padding(bottom = 13.dp),
@@ -364,15 +371,16 @@ fun HeroTunerCard(
 @Composable
 private fun HeroModeBadge(
     mode: RadioMode,
+    isAmStation: Boolean,
     genre: String?,
     isPlaying: Boolean,
     accentColor: Color,
     isDarkSurface: Boolean,
 ) {
-    val modeTag = if (mode == RadioMode.ONLINE) {
-        stringResource(R.string.badge_live)
-    } else {
-        stringResource(R.string.badge_fm)
+    val modeTag = when {
+        mode == RadioMode.OFFLINE -> stringResource(R.string.badge_fm)
+        isAmStation -> stringResource(R.string.badge_am)
+        else -> stringResource(R.string.badge_live)
     }
     val label = if (mode == RadioMode.ONLINE && !genre.isNullOrBlank()) {
         "$modeTag • ${genre.uppercase(Locale.US)}"
@@ -546,21 +554,24 @@ fun SleekFrequencySlider(
     onScrub: (Float) -> Unit,
     onCommit: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    disabledHint: String? = null,
 ) {
     val view = LocalView.current
     var lastHapticTick by remember { mutableIntStateOf(FmBandConfig.frequencyToStep(frequencyMhz)) }
 
-    val activeTrackColor = if (isDarkSurface) Color.White else accentColor
+    val activeTrackBase = if (isDarkSurface) Color.White else accentColor
+    val activeTrackColor = if (enabled) activeTrackBase else activeTrackBase.copy(alpha = 0.28f)
     val inactiveTrackColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.16f)
+        Color.White.copy(alpha = if (enabled) 0.16f else 0.10f)
     } else {
-        accentColor.copy(alpha = 0.18f)
+        accentColor.copy(alpha = if (enabled) 0.18f else 0.10f)
     }
-    val thumbColor = if (isDarkSurface) Color.White else accentColor
+    val thumbColor = if (enabled) activeTrackBase else activeTrackBase.copy(alpha = 0.35f)
     val endpointColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.52f)
+        Color.White.copy(alpha = if (enabled) 0.52f else 0.34f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.55f)
     }
 
     Column(
@@ -569,7 +580,9 @@ fun SleekFrequencySlider(
     ) {
         Slider(
             value = frequencyMhz.coerceIn(FmBandConfig.MIN_FREQ_MHZ, FmBandConfig.MAX_FREQ_MHZ),
+            enabled = enabled,
             onValueChange = { raw ->
+                if (!enabled) return@Slider
                 val snapped = FmBandConfig.snapFrequency(raw)
                 val tick = FmBandConfig.frequencyToStep(snapped)
                 if (tick != lastHapticTick) {
@@ -579,6 +592,7 @@ fun SleekFrequencySlider(
                 onScrub(snapped)
             },
             onValueChangeFinished = {
+                if (!enabled) return@Slider
                 onCommit(FmBandConfig.snapFrequency(frequencyMhz))
             },
             valueRange = FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ,
@@ -587,7 +601,7 @@ fun SleekFrequencySlider(
                     modifier = Modifier
                         .size(14.dp)
                         .background(thumbColor, CircleShape)
-                        .border(2.dp, accentColor.copy(alpha = 0.40f), CircleShape),
+                        .border(2.dp, accentColor.copy(alpha = if (enabled) 0.40f else 0.16f), CircleShape),
                 )
             },
             track = { sliderState ->
@@ -634,6 +648,16 @@ fun SleekFrequencySlider(
                 style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
                 color = endpointColor,
             )
+            if (!enabled && !disabledHint.isNullOrBlank()) {
+                Text(
+                    text = disabledHint,
+                    style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                    color = accentColor.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("am_slider_locked_hint"),
+                )
+            }
             Text(
                 text = FmBandConfig.formatFrequency(FmBandConfig.MAX_FREQ_MHZ),
                 style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),

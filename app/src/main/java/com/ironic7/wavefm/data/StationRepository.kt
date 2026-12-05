@@ -3,18 +3,21 @@ package com.ironic7.wavefm.data
 import android.content.Context
 import androidx.core.content.edit
 import com.ironic7.wavefm.model.FmBandConfig
+import com.ironic7.wavefm.model.RadioBand
 import com.ironic7.wavefm.model.RadioStation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Hybrid Indian Radio Directory repository:
- * - Instant startup via curated Indian fallback stations + SharedPreferences JSON cache
- * - Dynamic background refresh from Radio Browser API (with mirror fallback)
+ * - Instant startup via curated Indian fallback stations + Bhopal regional catalog + SharedPreferences JSON cache
+ * - Dynamic background refresh from Radio Browser API (with mirror fallback and live stream resolution)
+ * - Strictly additive merge: never removes existing curated, live, favorite, or custom stations
  */
 object StationRepository {
 
@@ -27,6 +30,13 @@ object StationRepository {
     private val customStationsList = mutableListOf<RadioStation>()
 
     const val FILTER_FAVORITES: String = "__FAVORITES__"
+
+    val stationOrderComparator: Comparator<RadioStation> = compareBy<RadioStation>(
+        { it.band.ordinal },
+        { if (it.isAmStation) it.frequencyKhz ?: Int.MAX_VALUE else 0 },
+        { it.frequencyMhz },
+        { it.name.lowercase(Locale.US) },
+    )
 
     val categories: List<String> = listOf(
         "Bollywood",
@@ -161,6 +171,92 @@ object StationRepository {
         ),
     )
 
+    /**
+     * Dedicated Bhopal, India broadcast stations (6 FM + 1 AM 1593 kHz) appended and merged
+     * cleanly alongside all existing curated, live Radio Browser, and custom stations.
+     */
+    val bhopalStations: List<RadioStation> = listOf(
+        RadioStation(
+            id = "bhopal_big_927",
+            name = "BIG 92.7 FM (Bhopal)",
+            frequencyMhz = 92.7f,
+            streamUrl = "https://stream.zeno.fm/dbstwo3dvhhtv",
+            genre = "Bollywood",
+            location = "Bhopal, IN",
+            bitrateLabel = "128 kbps MP3",
+            language = "Hindi",
+            subtitleOverride = "Bollywood & Pop • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_red_935",
+            name = "93.5 Red FM (Bhopal)",
+            frequencyMhz = 93.5f,
+            streamUrl = "https://stream.zeno.fm/9phrkb1e3v8uv",
+            genre = "Bollywood",
+            location = "Bhopal, IN",
+            bitrateLabel = "128 kbps MP3",
+            language = "Hindi",
+            subtitleOverride = "Bollywood, Rock & Talk • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_my_fm_943",
+            name = "94.3 MY FM (Bhopal)",
+            frequencyMhz = 94.3f,
+            streamUrl = "https://prclive1.listenon.in/Hindi",
+            genre = "Bollywood",
+            location = "Bhopal, IN",
+            bitrateLabel = "128 kbps MP3",
+            language = "Hindi",
+            subtitleOverride = "Hindi Music, Pop & News • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_mirchi_983",
+            name = "Radio Mirchi 98.3 FM (Bhopal)",
+            frequencyMhz = 98.3f,
+            streamUrl = "https://eu8.fastcast4u.com/proxy/clyedupq?mp=/1",
+            genre = "Bollywood",
+            location = "Bhopal, IN",
+            bitrateLabel = "128 kbps MP3",
+            language = "Hindi",
+            subtitleOverride = "Bollywood & Popular • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_vividh_bharati_1035",
+            name = "Vividh Bharati (Akashvani)",
+            frequencyMhz = 103.5f,
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio001/playlist.m3u8",
+            genre = "Retro",
+            location = "Bhopal, IN",
+            bitrateLabel = "64 kbps HLS",
+            language = "Hindi",
+            subtitleOverride = "Classic Songs & Old Hits • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_gyan_vani_1042",
+            name = "Gyan Vani 104.2 FM",
+            frequencyMhz = 104.2f,
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio211/playlist.m3u8",
+            genre = "Regional",
+            location = "Bhopal, IN",
+            bitrateLabel = "HLS Stream",
+            language = "Hindi, English",
+            subtitleOverride = "Educational & Community • Bhopal, IN",
+        ),
+        RadioStation(
+            id = "bhopal_akashvani_1593",
+            name = "Akashvani Bhopal (All India Radio)",
+            frequencyMhz = FmBandConfig.MAX_FREQ_MHZ,
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio211/playlist.m3u8",
+            genre = "News",
+            location = "Bhopal, IN",
+            bitrateLabel = "HLS Stream",
+            language = "Hindi",
+            subtitleOverride = "News, Talk & Indian Music • Bhopal, IN",
+            band = RadioBand.AM,
+            frequencyKhz = 1593,
+        ),
+    )
+
     val defaultFavoriteIds: Set<String> = setOf(
         "radio_mirchi_983",
         "vividh_bharati",
@@ -168,7 +264,13 @@ object StationRepository {
         "red_fm_935",
     )
 
-    private val _stationsFlow = MutableStateFlow(fallbackStations)
+    private val _stationsFlow = MutableStateFlow(
+        mergeDirectory(
+            existingOrLive = emptyList(),
+            resolvedBhopal = bhopalStations,
+            customs = emptyList(),
+        )
+    )
     val stationsFlow: StateFlow<List<RadioStation>> = _stationsFlow.asStateFlow()
 
     private val _isLoadingLive = MutableStateFlow(false)
@@ -178,7 +280,8 @@ object StationRepository {
         get() = _stationsFlow.value
 
     /**
-     * Loads any cached Indian stations immediately from SharedPreferences, then refreshes
+     * Loads any cached Indian stations immediately from SharedPreferences, ensures curated +
+     * Bhopal stations are cleanly merged without overwriting existing entries, then refreshes
      * from Radio Browser API if the cache is missing, stale, or [forceRefresh] is true.
      */
     suspend fun initializeAndRefresh(
@@ -190,22 +293,31 @@ object StationRepository {
         val customJson = prefs.getString(KEY_CUSTOM_STATIONS, null)
         val cachedTs = prefs.getLong(KEY_CACHE_TIMESTAMP, 0L)
 
-        synchronized(customStationsList) {
+        val snapshotCustom = synchronized(customStationsList) {
             customStationsList.clear()
             if (!customJson.isNullOrBlank()) {
                 customStationsList.addAll(IndianRadioApiClient.deserializeCachedStations(customJson))
             }
+            customStationsList.toList()
         }
 
         var hasValidCache = false
         if (!cachedJson.isNullOrBlank()) {
             val cachedList = IndianRadioApiClient.deserializeCachedStations(cachedJson)
             if (cachedList.isNotEmpty()) {
-                _stationsFlow.value = mergeWithCustomStations(cachedList)
+                _stationsFlow.value = mergeDirectory(
+                    existingOrLive = cachedList,
+                    resolvedBhopal = bhopalStations,
+                    customs = snapshotCustom,
+                )
                 hasValidCache = true
             }
-        } else if (customStationsList.isNotEmpty()) {
-            _stationsFlow.value = mergeWithCustomStations(fallbackStations)
+        } else if (snapshotCustom.isNotEmpty()) {
+            _stationsFlow.value = mergeDirectory(
+                existingOrLive = emptyList(),
+                resolvedBhopal = bhopalStations,
+                customs = snapshotCustom,
+            )
         }
 
         val isStale = (System.currentTimeMillis() - cachedTs) > CACHE_TTL_MS
@@ -215,12 +327,25 @@ object StationRepository {
 
         _isLoadingLive.value = true
         try {
-            val liveStations = IndianRadioApiClient.fetchLiveIndianStations()
-            if (liveStations.isNotEmpty()) {
-                val merged = mergeWithFallbackAnchors(liveStations)
-                _stationsFlow.value = mergeWithCustomStations(merged)
+            val liveResult = IndianRadioApiClient.fetchLiveIndianDirectory()
+            if (liveResult.stations.isNotEmpty() || liveResult.streamCandidates.isNotEmpty()) {
+                val resolvedBhopal = IndianRadioApiClient.resolveBhopalStreams(
+                    bhopalStations = bhopalStations,
+                    candidates = liveResult.streamCandidates,
+                )
+                val mergedNonCustom = mergeDirectory(
+                    existingOrLive = liveResult.stations,
+                    resolvedBhopal = resolvedBhopal,
+                    customs = emptyList(),
+                )
+                val currentCustoms = synchronized(customStationsList) { customStationsList.toList() }
+                _stationsFlow.value = mergeDirectory(
+                    existingOrLive = mergedNonCustom,
+                    resolvedBhopal = resolvedBhopal,
+                    customs = currentCustoms,
+                )
                 prefs.edit {
-                    putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(merged))
+                    putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(mergedNonCustom))
                     putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
                 }
             }
@@ -235,7 +360,10 @@ object StationRepository {
         streamUrl: String,
     ): RadioStation = withContext(Dispatchers.IO) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val usedSteps = _stationsFlow.value.map { FmBandConfig.frequencyToStep(it.frequencyMhz) }.toSet()
+        val usedSteps = _stationsFlow.value
+            .filter { !it.isAmStation }
+            .map { FmBandConfig.frequencyToStep(it.frequencyMhz) }
+            .toSet()
         var chosenFreq = 107.9f
         for (step in FmBandConfig.TOTAL_STEPS downTo 0) {
             if (step !in usedSteps) {
@@ -262,65 +390,134 @@ object StationRepository {
         prefs.edit {
             putString(KEY_CUSTOM_STATIONS, IndianRadioApiClient.serializeStations(snapshotCustom))
         }
-        _stationsFlow.value = mergeWithCustomStations(_stationsFlow.value)
+        _stationsFlow.value = mergeDirectory(
+            existingOrLive = _stationsFlow.value.filter { !it.id.startsWith("custom_") },
+            resolvedBhopal = bhopalStations,
+            customs = snapshotCustom,
+        )
         station
     }
 
-    private fun mergeWithCustomStations(base: List<RadioStation>): List<RadioStation> {
-        val customs = synchronized(customStationsList) { customStationsList.toList() }
-        if (customs.isEmpty()) return base.sortedBy { it.frequencyMhz }
-        val customUrls = customs.map { it.streamUrl.lowercase() }.toSet()
-        val filteredBase = base.filter { it.streamUrl.lowercase() !in customUrls }
-        return (filteredBase + customs).sortedBy { it.frequencyMhz }
-    }
-
     /**
-     * Combines freshly fetched live Indian stations with key curated Indian favorites
-     * (avoiding duplicates) so default presets always remain available and dial-synced.
+     * Additive, non-destructive merge across existing curated stations, Bhopal stations,
+     * dynamically fetched Radio Browser stations, and user-added custom streams.
+     * Deduplicates strictly by exact station ID or exact normalized station name.
      */
-    private fun mergeWithFallbackAnchors(liveStations: List<RadioStation>): List<RadioStation> {
-        val liveNames = liveStations.map { it.name.lowercase() }.toSet()
-        val liveUrls = liveStations.map { it.streamUrl.lowercase() }.toSet()
-        val liveSteps = liveStations.map { FmBandConfig.frequencyToStep(it.frequencyMhz) }.toMutableSet()
+    internal fun mergeDirectory(
+        existingOrLive: List<RadioStation>,
+        resolvedBhopal: List<RadioStation> = bhopalStations,
+        customs: List<RadioStation> = emptyList(),
+    ): List<RadioStation> {
+        val merged = ArrayList<RadioStation>(
+            fallbackStations.size + resolvedBhopal.size + existingOrLive.size + customs.size
+        )
+        val seenIds = HashSet<String>()
+        val seenNames = HashSet<String>()
 
-        val anchorsToKeep = fallbackStations.filter { fallback ->
-            fallback.id in defaultFavoriteIds &&
-                fallback.name.lowercase() !in liveNames &&
-                fallback.streamUrl.lowercase() !in liveUrls &&
-                FmBandConfig.frequencyToStep(fallback.frequencyMhz) !in liveSteps
+        fun appendIfUnique(station: RadioStation) {
+            val normalizedId = station.id.trim().lowercase(Locale.US)
+            val normalizedName = station.name.trim().lowercase(Locale.US)
+            if (normalizedId in seenIds || normalizedName in seenNames) return
+            seenIds.add(normalizedId)
+            seenNames.add(normalizedName)
+            merged.add(station)
         }
-        anchorsToKeep.forEach { liveSteps.add(FmBandConfig.frequencyToStep(it.frequencyMhz)) }
 
-        return (anchorsToKeep + liveStations).sortedBy { it.frequencyMhz }
+        // 1. Preserve all existing curated Indian stations untouched
+        fallbackStations.forEach(::appendIfUnique)
+
+        // 2. Append all 7 Bhopal stations (using any dynamically resolved live streams if present)
+        val cachedBhopalById = existingOrLive
+            .filter { it.id.startsWith("bhopal_") }
+            .associateBy { it.id }
+        resolvedBhopal.forEach { bhopal ->
+            val preferred = if (resolvedBhopal === bhopalStations) {
+                cachedBhopalById[bhopal.id]?.let { cached ->
+                    bhopal.copy(streamUrl = cached.streamUrl, bitrateLabel = cached.bitrateLabel)
+                } ?: bhopal
+            } else {
+                bhopal
+            }
+            appendIfUnique(preferred)
+        }
+
+        // 3. Append all live / cached Radio Browser stations (skipping exact ID/name duplicates only)
+        existingOrLive.forEach(::appendIfUnique)
+
+        // 4. Preserve all user-added custom streams
+        customs.forEach(::appendIfUnique)
+
+        return merged.sortedWith(stationOrderComparator)
     }
 
     fun getDefaultStation(): RadioStation =
         stations.firstOrNull { it.id == "radio_mirchi_983" }
-            ?: stations.firstOrNull { abs(it.frequencyMhz - 98.3f) < 0.2f }
+            ?: stations.firstOrNull { !it.isAmStation && abs(it.frequencyMhz - 98.3f) < 0.2f }
             ?: stations.first()
 
     fun findById(id: String): RadioStation? = stations.firstOrNull { it.id == id }
 
     fun findClosestStation(frequencyMhz: Float): RadioStation {
-        val list = stations
+        val fmList = stations.filter { !it.isAmStation }.ifEmpty { stations }
         val snapped = FmBandConfig.snapFrequency(frequencyMhz)
-        return list.minBy { abs(it.frequencyMhz - snapped) }
+        return fmList.minBy { abs(it.frequencyMhz - snapped) }
     }
 
     fun findExactOrNearbyStation(frequencyMhz: Float, toleranceMhz: Float = 0.45f): RadioStation? {
-        val closest = findClosestStation(frequencyMhz)
-        return if (abs(closest.frequencyMhz - frequencyMhz) <= toleranceMhz) closest else null
+        val fmList = stations.filter { !it.isAmStation }
+        if (fmList.isEmpty()) return null
+        val snapped = FmBandConfig.snapFrequency(frequencyMhz)
+        val closest = fmList.minBy { abs(it.frequencyMhz - snapped) }
+        return if (abs(closest.frequencyMhz - snapped) <= toleranceMhz) closest else null
     }
 
-    fun nextStation(currentFrequencyMhz: Float): RadioStation {
-        val list = stations
-        val snapped = FmBandConfig.snapFrequency(currentFrequencyMhz)
-        return list.firstOrNull { it.frequencyMhz > snapped + 0.05f } ?: list.first()
+    /**
+     * Resolves an FM station for the Offline hardware dial at [frequencyMhz].
+     * Prioritizes Bhopal FM stations (92.7, 93.5, 94.3, 98.3, 103.5, 104.2 MHz)
+     * when multiple stations share the same frequency so tuning cleanly highlights them.
+     */
+    fun findOfflineFmStation(
+        frequencyMhz: Float,
+        toleranceMhz: Float = 0.06f,
+    ): RadioStation? {
+        val snapped = FmBandConfig.snapFrequency(frequencyMhz)
+        val fmMatches = stations.filter { station ->
+            !station.isAmStation && abs(station.frequencyMhz - snapped) <= toleranceMhz
+        }
+        if (fmMatches.isEmpty()) return null
+        return fmMatches.minWith(
+            compareBy<RadioStation>(
+                { abs(it.frequencyMhz - snapped) },
+                { if (it.id.startsWith("bhopal_")) 0 else 1 },
+            )
+        )
     }
 
-    fun previousStation(currentFrequencyMhz: Float): RadioStation {
+    fun nextStation(currentStationId: String?, currentFrequencyMhz: Float): RadioStation {
         val list = stations
+        if (list.isEmpty()) return fallbackStations.first()
+        if (currentStationId != null) {
+            val idx = list.indexOfFirst { it.id == currentStationId }
+            if (idx >= 0) return list[(idx + 1) % list.size]
+        }
         val snapped = FmBandConfig.snapFrequency(currentFrequencyMhz)
-        return list.lastOrNull { it.frequencyMhz < snapped - 0.05f } ?: list.last()
+        return list.firstOrNull { !it.isAmStation && it.frequencyMhz > snapped + 0.05f } ?: list.first()
     }
+
+    fun previousStation(currentStationId: String?, currentFrequencyMhz: Float): RadioStation {
+        val list = stations
+        if (list.isEmpty()) return fallbackStations.first()
+        if (currentStationId != null) {
+            val idx = list.indexOfFirst { it.id == currentStationId }
+            if (idx >= 0) return list[(idx - 1 + list.size) % list.size]
+        }
+        val snapped = FmBandConfig.snapFrequency(currentFrequencyMhz)
+        return list.lastOrNull { !it.isAmStation && it.frequencyMhz < snapped - 0.05f } ?: list.last()
+    }
+
+    fun nextStation(currentFrequencyMhz: Float): RadioStation =
+        nextStation(currentStationId = null, currentFrequencyMhz = currentFrequencyMhz)
+
+    fun previousStation(currentFrequencyMhz: Float): RadioStation =
+        previousStation(currentStationId = null, currentFrequencyMhz = currentFrequencyMhz)
 }

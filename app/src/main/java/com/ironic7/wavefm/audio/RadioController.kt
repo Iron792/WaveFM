@@ -150,6 +150,7 @@ class UnifiedRadioController(
             val station = _state.value.currentStation
             val stationName = station?.name
             val stationFallbackSubtitle = station?.let { "${it.genre} • ${it.location}" }
+            val stationDisplaySubtitle = station?.displaySubtitle
 
             val candidateTitle = mediaMetadata.title?.toString()?.trim()?.takeIf { it.isNotBlank() }
             val candidateArtist = mediaMetadata.artist?.toString()?.trim()?.takeIf { it.isNotBlank() }
@@ -158,6 +159,7 @@ class UnifiedRadioController(
                 candidateTitle != null && !candidateTitle.equals(stationName, ignoreCase = true) -> candidateTitle
                 candidateArtist != null &&
                     !candidateArtist.equals(stationFallbackSubtitle, ignoreCase = true) &&
+                    !candidateArtist.equals(stationDisplaySubtitle, ignoreCase = true) &&
                     !candidateArtist.equals(stationName, ignoreCase = true) -> candidateArtist
                 else -> null
             }
@@ -199,8 +201,10 @@ class UnifiedRadioController(
             fmTuner.state.collectLatest { fmState ->
                 _state.update { current ->
                     if (current.mode == RadioMode.OFFLINE) {
+                        val offlineStation = StationRepository.findOfflineFmStation(fmState.frequencyMhz)
                         current.copy(
                             frequencyMhz = fmState.frequencyMhz,
+                            currentStation = offlineStation,
                             playbackState = fmState.playbackState,
                             offlineStatus = fmState.status,
                             audioQualitySpec = "FM • Hardware",
@@ -307,13 +311,20 @@ class UnifiedRadioController(
                 pendingOnlinePlayStation = null
                 runCatching { mediaController?.pause() }
                 fmTuner.refreshAntennaState()
-                fmTuner.tune(_state.value.frequencyMhz)
+                val targetFmFreq = if (_state.value.isCurrentStationAm) {
+                    98.3f
+                } else {
+                    _state.value.frequencyMhz
+                }
+                fmTuner.tune(targetFmFreq)
                 val fmState = fmTuner.state.value
+                val offlineStation = StationRepository.findOfflineFmStation(fmState.frequencyMhz)
                 _state.update { current ->
                     current.copy(
                         mode = RadioMode.OFFLINE,
                         playbackState = fmState.playbackState,
                         frequencyMhz = fmState.frequencyMhz,
+                        currentStation = offlineStation,
                         audioQualitySpec = "FM • Hardware",
                         liveMetadataTitle = null,
                         errorMessage = null,
@@ -364,6 +375,7 @@ class UnifiedRadioController(
 
     override fun scrubFrequency(frequencyMhz: Float) {
         runOnMain {
+            if (_state.value.isCurrentStationAm) return@runOnMain
             val snapped = FmBandConfig.snapFrequency(frequencyMhz)
             if (_state.value.mode == RadioMode.OFFLINE) {
                 fmTuner.tune(snapped)
@@ -382,9 +394,17 @@ class UnifiedRadioController(
 
     override fun commitFrequency(frequencyMhz: Float) {
         runOnMain {
+            if (_state.value.isCurrentStationAm) return@runOnMain
             val snapped = FmBandConfig.snapFrequency(frequencyMhz)
             if (_state.value.mode == RadioMode.OFFLINE) {
-                fmTuner.tune(snapped)
+                // Gently snap onto nearby Bhopal FM frequencies (92.7, 93.5, 94.3, 98.3, 103.5, 104.2)
+                val nearbyOffline = StationRepository.findOfflineFmStation(snapped, toleranceMhz = 0.12f)
+                val finalFreq = if (nearbyOffline != null && nearbyOffline.id.startsWith("bhopal_")) {
+                    nearbyOffline.frequencyMhz
+                } else {
+                    snapped
+                }
+                fmTuner.tune(finalFreq)
             } else {
                 val wasActive = _state.value.isPlaying || _state.value.isBuffering
                 val closest = StationRepository.findClosestStation(snapped)
@@ -482,7 +502,10 @@ class UnifiedRadioController(
             if (current.mode == RadioMode.OFFLINE) {
                 fmTuner.seekDown()
             } else {
-                val prev = StationRepository.previousStation(current.frequencyMhz)
+                val prev = StationRepository.previousStation(
+                    currentStationId = current.currentStation?.id,
+                    currentFrequencyMhz = current.frequencyMhz,
+                )
                 selectStation(prev, autoPlay = current.isPlaying || current.isBuffering)
             }
         }
@@ -494,7 +517,10 @@ class UnifiedRadioController(
             if (current.mode == RadioMode.OFFLINE) {
                 fmTuner.seekUp()
             } else {
-                val next = StationRepository.nextStation(current.frequencyMhz)
+                val next = StationRepository.nextStation(
+                    currentStationId = current.currentStation?.id,
+                    currentFrequencyMhz = current.frequencyMhz,
+                )
                 selectStation(next, autoPlay = current.isPlaying || current.isBuffering)
             }
         }

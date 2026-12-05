@@ -303,11 +303,21 @@ fun WaveFmScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // 2. Sleek Thin Frequency Tuner Slider (87.5 .. 108.0 MHz)
+                    // 2. Sleek Thin Frequency Tuner Slider (87.5 .. 108.0 MHz; locked for AM stations)
+                    val amLockedHint = if (radio.isCurrentStationAm) {
+                        stringResource(
+                            R.string.am_slider_locked_hint,
+                            radio.currentStation?.frequencyLabel.orEmpty(),
+                        )
+                    } else {
+                        null
+                    }
                     SleekFrequencySlider(
                         frequencyMhz = radio.frequencyMhz,
                         accentColor = activeAccent,
                         isDarkSurface = isDarkSurface,
+                        enabled = radio.isFmSliderEnabled,
+                        disabledHint = amLockedHint,
                         onScrub = onFrequencyScrub,
                         onCommit = onFrequencyCommit,
                     )
@@ -508,16 +518,13 @@ private fun CenteredStationInfo(
     radio: RadioControllerState,
     isDarkSurface: Boolean,
 ) {
-    val primaryTitle = if (radio.mode == RadioMode.ONLINE) {
-        radio.currentStation?.name ?: stringResource(R.string.offline_manual_frequency_title)
-    } else {
-        stringResource(R.string.offline_manual_frequency_title)
-    }
+    val primaryTitle = radio.currentStation?.name
+        ?: stringResource(R.string.offline_manual_frequency_title)
 
     val subtitle = if (radio.mode == RadioMode.ONLINE) {
         radio.liveMetadataTitle ?: radio.currentStation?.displaySubtitle.orEmpty()
     } else {
-        stringResource(
+        radio.currentStation?.displaySubtitle ?: stringResource(
             if (radio.offlineStatus.isHeadsetAntennaConnected) {
                 R.string.offline_headset_connected
             } else {

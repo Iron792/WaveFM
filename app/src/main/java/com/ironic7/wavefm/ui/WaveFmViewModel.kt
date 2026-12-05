@@ -123,9 +123,12 @@ class WaveFmViewModel(
             val queryMatches = trimmedQuery.isEmpty() ||
                 station.name.contains(trimmedQuery, ignoreCase = true) ||
                 station.location.contains(trimmedQuery, ignoreCase = true) ||
+                station.displaySubtitle.contains(trimmedQuery, ignoreCase = true) ||
                 station.language.contains(trimmedQuery, ignoreCase = true) ||
                 station.genre.contains(trimmedQuery, ignoreCase = true) ||
-                station.frequencyLabel.contains(trimmedQuery, ignoreCase = true)
+                station.frequencyLabel.contains(trimmedQuery, ignoreCase = true) ||
+                station.displayFrequencyNumber.contains(trimmedQuery, ignoreCase = true) ||
+                (station.isAmStation && trimmedQuery.equals("am", ignoreCase = true))
             genreMatches && queryMatches
         }
         StationDirectorySnapshot(

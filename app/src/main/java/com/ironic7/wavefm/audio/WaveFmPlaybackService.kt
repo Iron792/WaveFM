@@ -262,9 +262,10 @@ class WaveFmPlaybackService : MediaSessionService() {
         lastAppliedIcyTitle = icyTitle
 
         val artworkBytes = StationArtworkGenerator.generateArtworkPngBytes(
-            frequencyLabel = station.frequencyLabel,
+            frequencyLabel = station.displayFrequencyNumber,
             genre = station.genre,
             stationName = station.name,
+            unitCaption = station.bandBadgeLabel,
         )
 
         val updatedMetadata = currentItem.mediaMetadata.buildUpon()
@@ -333,8 +334,9 @@ class WaveFmPlaybackService : MediaSessionService() {
         override fun hasNextMediaItem(): Boolean = true
 
         override fun seekToPrevious() {
-            val currentFreq = currentActiveStation()?.frequencyMhz ?: 98.3f
-            playStationDirectly(StationRepository.previousStation(currentFreq))
+            val active = currentActiveStation()
+            val currentFreq = active?.frequencyMhz ?: 98.3f
+            playStationDirectly(StationRepository.previousStation(active?.id, currentFreq))
         }
 
         override fun seekToPreviousMediaItem() {
@@ -342,8 +344,9 @@ class WaveFmPlaybackService : MediaSessionService() {
         }
 
         override fun seekToNext() {
-            val currentFreq = currentActiveStation()?.frequencyMhz ?: 98.3f
-            playStationDirectly(StationRepository.nextStation(currentFreq))
+            val active = currentActiveStation()
+            val currentFreq = active?.frequencyMhz ?: 98.3f
+            playStationDirectly(StationRepository.nextStation(active?.id, currentFreq))
         }
 
         override fun seekToNextMediaItem() {
@@ -358,14 +361,15 @@ class WaveFmPlaybackService : MediaSessionService() {
 
         fun buildStationMediaItem(station: RadioStation): MediaItem {
             val artworkBytes = StationArtworkGenerator.generateArtworkPngBytes(
-                frequencyLabel = station.frequencyLabel,
+                frequencyLabel = station.displayFrequencyNumber,
                 genre = station.genre,
                 stationName = station.name,
+                unitCaption = station.bandBadgeLabel,
             )
             val metadata = MediaMetadata.Builder()
                 .setTitle(station.name)
-                .setArtist("${station.genre} • ${station.location}")
-                .setSubtitle("${station.frequencyLabel} MHz • ${station.genre}")
+                .setArtist(station.displaySubtitle)
+                .setSubtitle("${station.displayFrequencyNumber} ${station.displayFrequencyUnit} • ${station.genre}")
                 .setStation(station.name)
                 .setGenre(station.genre)
                 .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)

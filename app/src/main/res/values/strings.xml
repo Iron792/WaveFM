@@ -3,7 +3,9 @@
 
     <!-- Units & Frequency -->
     <string name="unit_mhz">MHz</string>
+    <string name="unit_khz">kHz</string>
     <string name="online_stream_badge">LIVE STREAM</string>
+    <string name="am_slider_locked_hint">AM • %1$s (Online Stream)</string>
 
     <!-- Playback Status -->
     <string name="status_playing">On Air</string>
@@ -69,6 +71,7 @@
     <!-- Player Redesign & New Features -->
     <string name="badge_live">LIVE</string>
     <string name="badge_fm">FM</string>
+    <string name="badge_am">AM</string>
     <string name="cd_toggle_mode">Switch between Online and Offline FM mode</string>
     <string name="cd_shuffle_station">Play random station</string>
     <string name="cd_volume_slider">Media volume</string>

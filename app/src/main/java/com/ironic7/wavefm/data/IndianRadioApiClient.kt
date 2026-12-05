@@ -2,6 +2,7 @@ package com.ironic7.wavefm.data
 
 import android.util.Log
 import com.ironic7.wavefm.model.FmBandConfig
+import com.ironic7.wavefm.model.RadioBand
 import com.ironic7.wavefm.model.RadioStation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,7 +17,8 @@ import kotlin.math.roundToInt
 
 /**
  * Zero-bloat Radio Browser API client using standard HttpURLConnection + org.json.JSONArray.
- * Fetches live Indian radio stations from the primary mirror with automatic fallback mirror.
+ * Fetches live Indian radio stations from the primary mirror with automatic fallback mirror
+ * and resolves verified active streams for curated regional stations (e.g. Bhopal).
  */
 object IndianRadioApiClient {
 
@@ -26,8 +28,13 @@ object IndianRadioApiClient {
     private const val READ_TIMEOUT_MS = 10_000
 
     private val ENDPOINTS = listOf(
-        "https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=60",
-        "https://at1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=60",
+        "https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=100",
+        "https://at1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?hidebroken=true&order=clickcount&reverse=true&limit=100",
+    )
+
+    private val BHOPAL_SEARCH_ENDPOINTS = listOf(
+        "https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&name=bhopal&hidebroken=true&order=clickcount&reverse=true&limit=20",
+        "https://at1.api.radio-browser.info/json/stations/search?countrycode=IN&name=bhopal&hidebroken=true&order=clickcount&reverse=true&limit=20",
     )
 
     private val FREQ_REGEX = Regex("""\b(8[7-9]|9\d|10[0-8])\.\d\b""")
@@ -44,15 +51,210 @@ object IndianRadioApiClient {
 
     private val UNSUPPORTED_URL_PATTERNS = listOf(".pls", ".asx", ".ram", ".wma", ".wmv", ".ogg.m3u")
 
-    suspend fun fetchLiveIndianStations(): List<RadioStation> = withContext(Dispatchers.IO) {
+    internal data class LiveStreamCandidate(
+        val name: String,
+        val tags: String,
+        val state: String,
+        val streamUrl: String,
+        val bitrateLabel: String,
+        val clickCount: Int,
+    )
+
+    internal data class LiveIndianFetchResult(
+        val stations: List<RadioStation>,
+        val streamCandidates: List<LiveStreamCandidate>,
+    )
+
+    suspend fun fetchLiveIndianStations(): List<RadioStation> =
+        fetchLiveIndianDirectory().stations
+
+    internal suspend fun fetchLiveIndianDirectory(): LiveIndianFetchResult = withContext(Dispatchers.IO) {
+        var primaryJson: String? = null
         for (endpoint in ENDPOINTS) {
-            val rawJson = fetchJsonString(endpoint) ?: continue
-            val parsed = parseRadioBrowserJson(rawJson)
-            if (parsed.isNotEmpty()) {
-                return@withContext parsed
+            primaryJson = fetchJsonString(endpoint)
+            if (primaryJson != null) break
+        }
+        if (primaryJson == null) {
+            return@withContext LiveIndianFetchResult(emptyList(), emptyList())
+        }
+
+        val stations = parseRadioBrowserJson(primaryJson)
+        val candidates = parseStreamCandidates(primaryJson).toMutableList()
+
+        // Also run a lightweight Bhopal-specific search on countrycode=IN to catch regional
+        // stations (Akashvani Bhopal, Gyan Vani, Bhopal FM) that may sit outside top-100 clicks.
+        for (endpoint in BHOPAL_SEARCH_ENDPOINTS) {
+            val bhopalJson = fetchJsonString(endpoint) ?: continue
+            val bhopalCandidates = parseStreamCandidates(bhopalJson)
+            if (bhopalCandidates.isNotEmpty()) {
+                candidates.addAll(bhopalCandidates)
+                break
             }
         }
-        emptyList()
+
+        LiveIndianFetchResult(
+            stations = stations,
+            streamCandidates = candidates,
+        )
+    }
+
+    /**
+     * Dynamically matches verified active Radio Browser `url_resolved` streams (MP3/AAC/HLS)
+     * to curated Bhopal stations by station name/tags/state while preserving reliable fallbacks.
+     */
+    internal fun resolveBhopalStreams(
+        bhopalStations: List<RadioStation>,
+        candidates: List<LiveStreamCandidate>,
+    ): List<RadioStation> {
+        if (candidates.isEmpty()) return bhopalStations
+        return bhopalStations.map { station ->
+            val bestMatch = findBestCandidateForBhopalStation(station.id, candidates)
+            if (bestMatch != null) {
+                station.copy(
+                    streamUrl = bestMatch.streamUrl,
+                    bitrateLabel = bestMatch.bitrateLabel,
+                )
+            } else {
+                station
+            }
+        }
+    }
+
+    private fun findBestCandidateForBhopalStation(
+        stationId: String,
+        candidates: List<LiveStreamCandidate>,
+    ): LiveStreamCandidate? {
+        var bestCandidate: LiveStreamCandidate? = null
+        var bestScore = 0
+
+        for (candidate in candidates) {
+            val score = scoreBhopalCandidate(stationId, candidate)
+            if (score > bestScore) {
+                bestScore = score
+                bestCandidate = candidate
+            }
+        }
+        return bestCandidate
+    }
+
+    private fun scoreBhopalCandidate(
+        stationId: String,
+        candidate: LiveStreamCandidate,
+    ): Int {
+        val name = candidate.name.lowercase(Locale.US)
+        val combined = "${candidate.name} ${candidate.tags} ${candidate.state}".lowercase(Locale.US)
+        val hasBhopal = combined.contains("bhopal") || combined.contains("madhya pradesh")
+        val clickBonus = (candidate.clickCount.coerceAtMost(5_000) / 500)
+
+        return when (stationId) {
+            "bhopal_big_927" -> {
+                val matchesBrand = name.containsAny("big fm", "big 92.7", "92.7 big", "bigfm") ||
+                    combined.containsAny("big fm", "big 92.7")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.contains("92.7")) score += 30
+                if (combined.contains("hindi") || combined.contains("bollywood")) score += 15
+                score
+            }
+
+            "bhopal_red_935" -> {
+                val matchesBrand = name.containsAny("red fm", "redfm", "93.5 red") ||
+                    combined.containsAny("red fm", "93.5 red")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.contains("93.5")) score += 30
+                if (combined.contains("hindi") || combined.contains("bollywood")) score += 15
+                score
+            }
+
+            "bhopal_my_fm_943" -> {
+                val matchesBrand = name.containsAny("my fm", "myfm", "94.3 my") ||
+                    combined.containsAny("my fm", "94.3 my", "jiyo dil se")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.contains("94.3")) score += 30
+                score
+            }
+
+            "bhopal_mirchi_983" -> {
+                val matchesBrand = name.containsAny("radio mirchi", "mirchi 98.3", "mirchi")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.contains("98.3")) score += 35
+                if (combined.contains("hindi") || combined.contains("bollywood")) score += 20
+                // Prefer Hindi Mirchi over regional Mirchi variants for Bhopal
+                if (combined.containsAny("tamil", "telugu", "malayalam", "kannada", "bengali", "punjabi")) {
+                    score -= 40
+                }
+                score
+            }
+
+            "bhopal_vividh_bharati_1035" -> {
+                val matchesBrand = combined.containsAny("vividh bharati", "vividhbharati", "vividh bharti")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.containsAny("akashvani", "all india radio", "air")) score += 25
+                if (candidate.streamUrl.contains(".m3u8", ignoreCase = true)) score += 15
+                score
+            }
+
+            "bhopal_gyan_vani_1042" -> {
+                val matchesBrand = combined.containsAny("gyan vani", "gyanvani", "ignou")
+                if (!matchesBrand) return 0
+                var score = 100 + clickBonus
+                if (hasBhopal) score += 80
+                if (combined.contains("104.2")) score += 30
+                score
+            }
+
+            "bhopal_akashvani_1593" -> {
+                val matchesAkashvani = combined.containsAny("akashvani", "all india radio", "air bhopal")
+                if (!matchesAkashvani) return 0
+                if (!hasBhopal && !name.contains("bhopal")) return 0
+                var score = 140 + clickBonus
+                if (name.contains("bhopal")) score += 50
+                if (combined.contains("1593") || combined.contains("am")) score += 30
+                if (candidate.streamUrl.contains(".m3u8", ignoreCase = true)) score += 15
+                score
+            }
+
+            else -> 0
+        }
+    }
+
+    internal fun parseStreamCandidates(jsonText: String): List<LiveStreamCandidate> {
+        val rawArray = runCatching { JSONArray(jsonText) }.getOrNull() ?: return emptyList()
+        val result = ArrayList<LiveStreamCandidate>(rawArray.length())
+        for (i in 0 until rawArray.length()) {
+            val item = rawArray.optJSONObject(i) ?: continue
+            if (item.optInt("lastcheckok", 1) == 0) continue
+
+            val rawName = item.optString("name", "").trim().replace(Regex("\\s+"), " ")
+            if (rawName.length < 2) continue
+
+            val resolvedUrl = item.optString("url_resolved", "").trim()
+                .ifEmpty { item.optString("url", "").trim() }
+            val codec = item.optString("codec", "").trim().uppercase(Locale.US)
+            val isHls = item.optInt("hls", 0) == 1
+
+            if (!isSupportedAudioStream(resolvedUrl, codec, isHls)) continue
+
+            val bitrate = item.optInt("bitrate", 0)
+            result += LiveStreamCandidate(
+                name = rawName,
+                tags = item.optString("tags", ""),
+                state = item.optString("state", ""),
+                streamUrl = resolvedUrl,
+                bitrateLabel = buildBitrateLabel(bitrate, codec, isHls, resolvedUrl),
+                clickCount = item.optInt("clickcount", 0),
+            )
+        }
+        return result
     }
 
     private fun fetchJsonString(endpointUrl: String): String? {
@@ -214,6 +416,15 @@ object IndianRadioApiClient {
                 put("location", station.location)
                 put("bitrateLabel", station.bitrateLabel)
                 put("language", station.language)
+                if (!station.subtitleOverride.isNullOrBlank()) {
+                    put("subtitleOverride", station.subtitleOverride)
+                }
+                if (station.band == RadioBand.AM) {
+                    put("band", RadioBand.AM.name)
+                }
+                if (station.frequencyKhz != null) {
+                    put("frequencyKhz", station.frequencyKhz)
+                }
             }
             array.put(obj)
         }
@@ -229,6 +440,13 @@ object IndianRadioApiClient {
             val name = obj.optString("name", "").ifBlank { continue }
             val url = obj.optString("streamUrl", "").ifBlank { continue }
             val freq = FmBandConfig.snapFrequency(obj.optDouble("frequencyMhz", 98.3).toFloat())
+            val band = if (obj.optString("band", "FM").equals("AM", ignoreCase = true)) {
+                RadioBand.AM
+            } else {
+                RadioBand.FM
+            }
+            val khz = obj.optInt("frequencyKhz", -1).takeIf { it > 0 }
+            val subtitleOverride = obj.optString("subtitleOverride", "").ifBlank { null }
             result += RadioStation(
                 id = id,
                 name = name,
@@ -238,9 +456,12 @@ object IndianRadioApiClient {
                 location = obj.optString("location", "India, IN").ifBlank { "India, IN" },
                 bitrateLabel = obj.optString("bitrateLabel", "Live Audio"),
                 language = obj.optString("language", "Hindi").ifBlank { "Hindi" },
+                subtitleOverride = subtitleOverride,
+                band = band,
+                frequencyKhz = khz,
             )
         }
-        return result.sortedBy { it.frequencyMhz }
+        return result.sortedWith(StationRepository.stationOrderComparator)
     }
 
     internal fun isSupportedAudioStream(url: String, codec: String, isHls: Boolean): Boolean {
