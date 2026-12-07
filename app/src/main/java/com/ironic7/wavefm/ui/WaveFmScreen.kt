@@ -3,6 +3,7 @@ package com.ironic7.wavefm.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,14 +24,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -38,15 +43,13 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,14 +59,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -227,12 +236,6 @@ fun WaveFmScreen(
         label = "ambientTop",
     )
 
-    val navBarContainerColor = if (isDarkSurface && uiState.amoledBlack) {
-        Color(0xFF0A0A0E)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -270,25 +273,19 @@ fun WaveFmScreen(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
-                SnackbarHost(hostState = snackbarHostState)
-            },
-            bottomBar = {
-                WaveFmNavigationBar(
-                    activeTab = uiState.activeTab,
-                    accentColor = activeAccent,
-                    containerColor = navBarContainerColor,
-                    isDarkSurface = isDarkSurface,
-                    onSelectTab = onSelectTab,
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 88.dp),
                 )
             },
-        ) { innerPadding ->
+        ) { _ ->
             AnimatedContent(
                 targetState = uiState.activeTab,
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                 label = "wavefm_tab_content",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = innerPadding.calculateBottomPadding()),
+                modifier = Modifier.fillMaxSize(),
             ) { tab ->
                 when (tab) {
                     WaveFmTab.TUNER -> {
@@ -357,6 +354,18 @@ fun WaveFmScreen(
                 }
             }
         }
+
+        // Telegram-style Floating Dock Navigation Bar overlay so lists scroll cleanly underneath
+        FloatingDockNavigationBar(
+            activeTab = uiState.activeTab,
+            isDarkSurface = isDarkSurface,
+            amoledBlack = uiState.amoledBlack,
+            onSelectTab = onSelectTab,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        )
     }
 
     if (uiState.showSleepTimerSheet) {
@@ -391,92 +400,134 @@ fun WaveFmScreen(
 }
 
 @Composable
-private fun WaveFmNavigationBar(
+private fun FloatingDockNavigationBar(
     activeTab: WaveFmTab,
-    accentColor: Color,
-    containerColor: Color,
     isDarkSurface: Boolean,
+    amoledBlack: Boolean,
     onSelectTab: (WaveFmTab) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = accentColor,
-        selectedTextColor = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onSurface,
-        indicatorColor = accentColor.copy(alpha = if (isDarkSurface) 0.22f else 0.16f),
-        unselectedIconColor = if (isDarkSurface) {
-            Color.White.copy(alpha = 0.62f)
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        unselectedTextColor = if (isDarkSurface) {
-            Color.White.copy(alpha = 0.62f)
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-    )
+    val dockContainerColor = if (isDarkSurface && amoledBlack) {
+        Color(0xFF121216).copy(alpha = 0.94f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+    }
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val shadowElevation = if (isDarkSurface) 0.dp else 3.dp
 
-    NavigationBar(
-        containerColor = containerColor,
+    Surface(
+        modifier = modifier
+            .wrapContentWidth()
+            .widthIn(max = 300.dp)
+            .height(64.dp)
+            .testTag("wavefm_navigation_bar"),
+        shape = CircleShape,
+        color = dockContainerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = shadowElevation,
         tonalElevation = 0.dp,
-        windowInsets = WindowInsets.navigationBars,
-        modifier = Modifier.testTag("wavefm_navigation_bar"),
     ) {
-        NavigationBarItem(
-            selected = activeTab == WaveFmTab.TUNER,
-            onClick = { onSelectTab(WaveFmTab.TUNER) },
-            icon = {
-                Icon(
-                    imageVector = WaveFmIcons.RadioAntenna,
-                    contentDescription = stringResource(R.string.nav_tuner),
-                    modifier = Modifier.size(22.dp),
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.nav_tuner),
-                    maxLines = 1,
-                )
-            },
-            colors = itemColors,
-            modifier = Modifier.testTag("nav_tab_tuner"),
-        )
-        NavigationBarItem(
-            selected = activeTab == WaveFmTab.STATIONS,
-            onClick = { onSelectTab(WaveFmTab.STATIONS) },
-            icon = {
-                Icon(
-                    imageVector = WaveFmIcons.StationList,
-                    contentDescription = stringResource(R.string.nav_stations),
-                    modifier = Modifier.size(22.dp),
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.nav_stations),
-                    maxLines = 1,
-                )
-            },
-            colors = itemColors,
-            modifier = Modifier.testTag("nav_tab_stations"),
-        )
-        NavigationBarItem(
-            selected = activeTab == WaveFmTab.SETTINGS,
-            onClick = { onSelectTab(WaveFmTab.SETTINGS) },
-            icon = {
-                Icon(
-                    imageVector = WaveFmIcons.TuneSliders,
-                    contentDescription = stringResource(R.string.nav_settings),
-                    modifier = Modifier.size(22.dp),
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.nav_settings),
-                    maxLines = 1,
-                )
-            },
-            colors = itemColors,
-            modifier = Modifier.testTag("nav_tab_settings"),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FloatingDockTabItem(
+                selected = activeTab == WaveFmTab.TUNER,
+                icon = WaveFmIcons.RadioAntenna,
+                label = stringResource(R.string.nav_tuner),
+                onClick = { onSelectTab(WaveFmTab.TUNER) },
+                testTag = "nav_tab_tuner",
+            )
+            FloatingDockTabItem(
+                selected = activeTab == WaveFmTab.STATIONS,
+                icon = WaveFmIcons.StationList,
+                label = stringResource(R.string.nav_stations),
+                onClick = { onSelectTab(WaveFmTab.STATIONS) },
+                testTag = "nav_tab_stations",
+            )
+            FloatingDockTabItem(
+                selected = activeTab == WaveFmTab.SETTINGS,
+                icon = WaveFmIcons.TuneSliders,
+                label = stringResource(R.string.nav_settings),
+                onClick = { onSelectTab(WaveFmTab.SETTINGS) },
+                testTag = "nav_tab_settings",
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingDockTabItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val view = LocalView.current
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "dockTabPill",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "dockTabContent",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .widthIn(min = 84.dp)
+            .clip(CircleShape)
+            .background(pillColor)
+            .semantics { this.selected = selected }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                role = Role.Tab,
+                onClick = {
+                    if (!selected) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    onClick()
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -505,15 +556,16 @@ private fun TunerTabContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        val isCompactHeight = maxHeight < 650.dp
+        val isCompactHeight = maxHeight < 710.dp
         val columnModifier = Modifier
             .fillMaxSize()
             .widthIn(max = 520.dp)
             .then(if (isCompactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 92.dp)
 
         Column(
             modifier = columnModifier,
@@ -849,7 +901,7 @@ private fun ExpressiveQuickActionsRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("expressive_actions_row"),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.Top,
     ) {
         MorphingControlButton(

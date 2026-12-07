@@ -189,8 +189,8 @@ fun MorphingPlayPausePill(
 }
 
 /**
- * 64.dp Material 3 Expressive Morphing Action Button.
- * Smoothly animates from a circle (32.dp radius) to a rounded square (18.dp radius)
+ * 48.dp Compact Material 3 Expressive Morphing Action Button.
+ * Smoothly animates from a circle (24.dp radius) to a rounded square (14.dp radius)
  * when toggled active, with clean clipped ripples and zero outer box highlight.
  */
 @Composable
@@ -207,7 +207,7 @@ fun MorphingControlButton(
 ) {
     val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
     val cornerRadius by animateDpAsState(
-        targetValue = if (isActive) 18.dp else 32.dp,
+        targetValue = if (isActive) 14.dp else 24.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -215,10 +215,10 @@ fun MorphingControlButton(
         label = "morphControlCorner",
     )
     val containerColor by animateColorAsState(
-        targetValue = when {
-            isActive -> accentColor
-            isDarkSurface -> MaterialTheme.colorScheme.surfaceContainerHigh
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        targetValue = if (isActive) {
+            accentColor
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
         },
         animationSpec = tween(220),
         label = "morphControlBg",
@@ -257,11 +257,11 @@ fun MorphingControlButton(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(
             modifier = Modifier
-                .size(64.dp)
+                .size(48.dp)
                 .graphicsLayer {
                     val s = scaleState.value
                     scaleX = s
@@ -291,13 +291,13 @@ fun MorphingControlButton(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = labelTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
