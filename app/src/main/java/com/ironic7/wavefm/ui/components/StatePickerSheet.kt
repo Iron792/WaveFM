@@ -73,7 +73,7 @@ fun StateSelectorBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)

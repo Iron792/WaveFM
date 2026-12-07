@@ -29,6 +29,7 @@ data class WaveFmUserPreferences(
     val favoriteOfflineFrequencies: Set<String> = emptySet(),
     val lastMode: RadioMode = RadioMode.ONLINE,
     val lastFrequencyMhz: Float = 98.3f,
+    val selectedRegion: String = IndianStates.ALL_STATES,
 )
 
 class WaveFmPreferencesRepository(private val context: Context) {
@@ -42,6 +43,7 @@ class WaveFmPreferencesRepository(private val context: Context) {
         val FAVORITES_INITIALIZED = booleanPreferencesKey("favorites_initialized")
         val LAST_MODE = stringPreferencesKey("last_mode")
         val LAST_FREQUENCY = floatPreferencesKey("last_frequency_mhz")
+        val SELECTED_REGION = stringPreferencesKey("selected_region")
     }
 
     val preferencesFlow: Flow<WaveFmUserPreferences> = context.waveFmDataStore.data.map { prefs ->
@@ -71,6 +73,13 @@ class WaveFmPreferencesRepository(private val context: Context) {
 
         val lastFrequency = FmBandConfig.snapFrequency(prefs[Keys.LAST_FREQUENCY] ?: 98.3f)
 
+        val storedRegion = prefs[Keys.SELECTED_REGION] ?: IndianStates.ALL_STATES
+        val selectedRegion = if (IndianStates.isValidRegion(storedRegion)) {
+            storedRegion
+        } else {
+            IndianStates.ALL_STATES
+        }
+
         WaveFmUserPreferences(
             themeMode = themeMode,
             amoledBlack = amoledBlack,
@@ -79,6 +88,7 @@ class WaveFmPreferencesRepository(private val context: Context) {
             favoriteOfflineFrequencies = favoriteOfflineFreqs,
             lastMode = lastMode,
             lastFrequencyMhz = lastFrequency,
+            selectedRegion = selectedRegion,
         )
     }
 
@@ -128,5 +138,13 @@ class WaveFmPreferencesRepository(private val context: Context) {
             prefs[Keys.LAST_MODE] = mode.name
             prefs[Keys.LAST_FREQUENCY] = FmBandConfig.snapFrequency(frequencyMhz)
         }
+    }
+
+    suspend fun setSelectedRegion(region: String): String {
+        val valid = if (IndianStates.isValidRegion(region)) region else IndianStates.ALL_STATES
+        context.waveFmDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_REGION] = valid
+        }
+        return valid
     }
 }

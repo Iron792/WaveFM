@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -326,44 +327,48 @@ fun SwipeToTuneStationCard(
     val thresholdPx = remember(density) { with(density) { 78.dp.toPx() } }
     val maxDragPx = remember(density) { with(density) { 124.dp.toPx() } }
     val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val isSwiping by remember { derivedStateOf { offsetX.value > 0.5f } }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape),
     ) {
-        // Accent reveal layer behind foreground card
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(accentColor),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Row(
+        // Only compose the "Tune In" reveal layer when actively dragged (dragOffset > 0f)
+        // so it can never bleed behind active or translucent cards at rest.
+        if (isSwiping) {
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = 18.dp)
-                    .graphicsLayer {
-                        val progress = (offsetX.value / thresholdPx).coerceIn(0f, 1f)
-                        alpha = 0.35f + 0.65f * progress
-                        val scale = 0.85f + 0.15f * progress
-                        scaleX = scale
-                        scaleY = scale
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .matchParentSize()
+                    .background(accentColor),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    imageVector = WaveFmIcons.StreamWaves,
-                    contentDescription = null,
-                    tint = onAccentColor,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = stringResource(R.string.action_swipe_tune),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = onAccentColor,
-                    maxLines = 1,
-                )
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .graphicsLayer {
+                            val progress = (offsetX.value / thresholdPx).coerceIn(0f, 1f)
+                            alpha = 0.35f + 0.65f * progress
+                            val scale = 0.85f + 0.15f * progress
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = WaveFmIcons.StreamWaves,
+                        contentDescription = null,
+                        tint = onAccentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.action_swipe_tune),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = onAccentColor,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -530,12 +535,12 @@ fun TeardropFastScroller(
             }
         }
 
-        // Right-edge vertical drag rail
+        // Right-edge slim vertical drag rail overlaid at screen edge (does not reserve list width or block heart taps)
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(28.dp)
+                .width(18.dp)
                 .onSizeChanged { size ->
                     trackHeightPx = size.height.toFloat().coerceAtLeast(1f)
                 }
@@ -555,10 +560,11 @@ fun TeardropFastScroller(
                     )
                 }
                 .testTag("fast_scroller_rail"),
-            contentAlignment = Alignment.TopCenter,
+            contentAlignment = Alignment.TopEnd,
         ) {
-            val pillHeight = 44.dp
+            val pillHeight = 40.dp
             val thumbTravel = (containerHeight - pillHeight).coerceAtLeast(0.dp)
+            val isScrolling = listState.isScrollInProgress
             val displayFraction = if (isDragging) {
                 dragFraction
             } else {
@@ -567,15 +573,16 @@ fun TeardropFastScroller(
             }
             Box(
                 modifier = Modifier
+                    .padding(end = 3.dp)
                     .offset(y = thumbTravel * displayFraction)
-                    .width(if (isDragging) 6.dp else 4.dp)
+                    .width(if (isDragging) 5.dp else 4.dp)
                     .height(pillHeight)
                     .clip(CircleShape)
                     .background(
-                        if (isDragging) {
-                            accentColor
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
+                        when {
+                            isDragging -> accentColor
+                            isScrolling -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
                         }
                     ),
             )

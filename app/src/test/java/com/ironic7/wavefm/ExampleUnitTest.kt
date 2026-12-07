@@ -237,4 +237,70 @@ class ExampleUnitTest {
         )
         assertEquals("Tamil • Chennai, Tamil Nadu", regionalStation.displaySubtitle)
     }
+
+    @Test
+    fun `strict regional filtering and circular activeQueue never leak stations from other regions`() {
+        try {
+            // 1. Select Madhya Pradesh -> MUST contain ONLY Madhya Pradesh stations (including all 7 Bhopal stations)
+            val mpQueue = StationRepository.setSelectedRegion("Madhya Pradesh")
+            assertTrue("Expected Madhya Pradesh queue to be non-empty", mpQueue.isNotEmpty())
+            assertTrue(
+                "Expected all 7 Bhopal stations in Madhya Pradesh activeQueue",
+                mpQueue.count { it.location.contains("Bhopal", ignoreCase = true) } >= 7,
+            )
+            assertTrue(
+                "Found non-Madhya Pradesh station leaked into Madhya Pradesh queue",
+                mpQueue.all { StationRepository.matchesRegion(it, "Madhya Pradesh") },
+            )
+            assertFalse(
+                "Maharashtra station must not appear in Madhya Pradesh queue",
+                mpQueue.any { it.id == "radio_city_911" },
+            )
+            assertFalse(
+                "Delhi station must not appear in Madhya Pradesh queue",
+                mpQueue.any { it.id == "air_fm_gold" },
+            )
+
+            // 2. Verify circular looping (last -> first, first -> last) strictly inside Madhya Pradesh queue
+            val mpFirst = mpQueue.first()
+            val mpLast = mpQueue.last()
+            assertEquals(mpFirst, StationRepository.nextInQueue(mpLast.id))
+            assertEquals(mpLast, StationRepository.previousInQueue(mpFirst.id))
+
+            // Walk an entire circular loop forward and ensure every step stays inside Madhya Pradesh
+            var cursor = mpFirst
+            repeat(mpQueue.size) {
+                val next = StationRepository.nextInQueue(cursor.id)
+                assertNotNull(next)
+                assertTrue(StationRepository.matchesRegion(next!!, "Madhya Pradesh"))
+                cursor = next
+            }
+            assertEquals("Full circular loop should return to start station", mpFirst.id, cursor.id)
+
+            // 3. Switch immediately to Tamil Nadu -> activeQueue rebuilds strictly to Tamil Nadu only
+            val tnQueue = StationRepository.setSelectedRegion("Tamil Nadu")
+            assertTrue("Expected Tamil Nadu queue to be non-empty", tnQueue.isNotEmpty())
+            assertTrue(tnQueue.all { StationRepository.matchesRegion(it, "Tamil Nadu") })
+            assertFalse(tnQueue.any { it.location.contains("Bhopal", ignoreCase = true) })
+            assertEquals(tnQueue.first(), StationRepository.nextInQueue(tnQueue.last().id))
+            assertEquals(tnQueue.last(), StationRepository.previousInQueue(tnQueue.first().id))
+
+            // 4. Verify city-based region matching (e.g. Indore/Ujjain with state="National" resolves to Madhya Pradesh)
+            val indoreStation = RadioStation(
+                id = "test_indore_city",
+                name = "Indore Classic Hits",
+                frequencyMhz = 96.7f,
+                streamUrl = "https://example.in/indore.mp3",
+                genre = "Bollywood",
+                location = "Indore, IN",
+                state = com.ironic7.wavefm.data.IndianStates.NATIONAL,
+                bitrateLabel = "128 kbps MP3",
+                language = "Hindi",
+            )
+            assertTrue(StationRepository.matchesRegion(indoreStation, "Madhya Pradesh"))
+            assertFalse(StationRepository.matchesRegion(indoreStation, "Maharashtra"))
+        } finally {
+            StationRepository.setSelectedRegion(com.ironic7.wavefm.data.IndianStates.ALL_STATES)
+        }
+    }
 }

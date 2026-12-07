@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -134,8 +135,34 @@ fun StationsScreen(
         val list = stations.items
         if (list.isEmpty()) return@remember emptyList()
 
+        val isSpecificRegion = selectedState != IndianStates.ALL_STATES
         val isUnfilteredAll = selectedGenre == null && searchQuery.isBlank()
-        if (isUnfilteredAll) {
+
+        if (isSpecificRegion) {
+            if (isUnfilteredAll) {
+                val favorites = list.filter { it.id in favoriteStationIds }
+                val favIds = favorites.mapTo(HashSet()) { it.id }
+                val regionalRest = list
+                    .filter { it.id !in favIds }
+                    .sortedBy { it.name.lowercase() }
+                buildList {
+                    if (favorites.isNotEmpty()) {
+                        add(StationGroup("pinned_favorites", favoritesSectionTitle, favorites))
+                    }
+                    if (regionalRest.isNotEmpty()) {
+                        add(StationGroup("filtered", regionalStateTitle, regionalRest))
+                    }
+                }
+            } else {
+                val sorted = list.sortedBy { it.name.lowercase() }
+                val title = if (selectedGenre == StationRepository.GENRE_REGIONAL && searchQuery.isBlank()) {
+                    regionalStateTitle
+                } else {
+                    matchingTitle
+                }
+                listOf(StationGroup("filtered", title, sorted))
+            }
+        } else if (isUnfilteredAll) {
             val bhopal = list.filter { it.location.contains("Bhopal", ignoreCase = true) }
             val bhopalIds = bhopal.mapTo(HashSet()) { it.id }
             val favorites = list.filter { it.id !in bhopalIds && it.id in favoriteStationIds }
@@ -160,12 +187,7 @@ fun StationsScreen(
             }
         } else {
             val sorted = list.sortedBy { it.name.lowercase() }
-            val title = when {
-                selectedGenre == StationRepository.GENRE_REGIONAL && selectedState != IndianStates.ALL_STATES ->
-                    regionalStateTitle
-                else -> matchingTitle
-            }
-            listOf(StationGroup("filtered", title, sorted))
+            listOf(StationGroup("filtered", matchingTitle, sorted))
         }
     }
 
@@ -217,7 +239,7 @@ fun StationsScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .height(52.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -309,7 +331,7 @@ fun StationsScreen(
 
             // Horizontal Filter Chips (8.dp rounded corners)
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "all", contentType = "filter_chip") {
@@ -407,9 +429,10 @@ fun StationsScreen(
                 }
             }
 
-            // Contextual All-India State Selector Bar when Regional filter is active
+            // Contextual All-India State Selector Bar when Regional filter OR a specific region is active
             AnimatedVisibility(
-                visible = selectedGenre == StationRepository.GENRE_REGIONAL,
+                visible = selectedGenre == StationRepository.GENRE_REGIONAL ||
+                    selectedState != IndianStates.ALL_STATES,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
@@ -426,14 +449,14 @@ fun StationsScreen(
                 text = stringResource(R.string.stations_swipe_hint),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
 
             if (stationGroups.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shadowElevation = 0.dp,
@@ -467,8 +490,8 @@ fun StationsScreen(
                             .fillMaxSize()
                             .testTag("stations_lazy_list"),
                         contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 26.dp,
+                            start = 16.dp,
+                            end = 16.dp,
                             top = 4.dp,
                             bottom = 104.dp + navBarBottom,
                         ),
@@ -551,6 +574,27 @@ private fun GroupedStationCard(
     onToggleFavorite: () -> Unit,
 ) {
     val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val cardColor = if (isCurrent) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    val titleColor = if (isCurrent) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = if (isCurrent) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val heartTint = when {
+        isFavorite && isCurrent -> MaterialTheme.colorScheme.primary
+        isFavorite -> accentColor
+        isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     SwipeToTuneStationCard(
         shape = shape,
@@ -564,10 +608,11 @@ private fun GroupedStationCard(
                 .clickable(onClick = onClick)
                 .testTag("station_row_${station.id}"),
             shape = shape,
-            color = if (isCurrent) {
-                accentColor.copy(alpha = 0.16f)
+            color = cardColor,
+            border = if (isCurrent) {
+                BorderStroke(1.5.dp, accentColor.copy(alpha = 0.65f))
             } else {
-                MaterialTheme.colorScheme.surfaceContainer
+                null
             },
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
@@ -614,8 +659,10 @@ private fun GroupedStationCard(
                         }
                         Text(
                             text = station.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = titleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -623,7 +670,7 @@ private fun GroupedStationCard(
                     Text(
                         text = station.displaySubtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -640,11 +687,7 @@ private fun GroupedStationCard(
                         contentDescription = stringResource(
                             if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
                         ),
-                        tint = if (isFavorite) {
-                            accentColor
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        tint = heartTint,
                     )
                 }
             }

@@ -22,6 +22,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.ironic7.wavefm.data.IndianStates
 import com.ironic7.wavefm.data.StationRepository
 import com.ironic7.wavefm.model.FmBandConfig
 import com.ironic7.wavefm.model.PlaybackState
@@ -52,6 +53,7 @@ interface RadioController {
     fun connect()
     fun switchMode(mode: RadioMode)
     fun selectStation(station: RadioStation, autoPlay: Boolean = true)
+    fun syncWithActiveRegion(region: String, queue: List<RadioStation>)
     fun scrubFrequency(frequencyMhz: Float)
     fun commitFrequency(frequencyMhz: Float)
     fun stepFrequency(deltaSteps: Int)
@@ -78,6 +80,8 @@ class UnifiedRadioController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var pendingOnlinePlayStation: RadioStation? = null
+    private var pendingPreparedStation: RadioStation? = null
+    private val failedStationIdsInCycle = LinkedHashSet<String>()
     private var isReleased = false
     private var isNoisyReceiverRegistered = false
 
@@ -108,6 +112,12 @@ class UnifiedRadioController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (_state.value.mode != RadioMode.ONLINE) return
             val transitionedStation = mediaItem?.mediaId?.let { StationRepository.findById(it) } ?: return
+            val activeRegion = StationRepository.selectedRegion.value
+            if (activeRegion != IndianStates.ALL_STATES &&
+                !StationRepository.matchesRegion(transitionedStation, activeRegion)
+            ) {
+                return
+            }
             _state.update { current ->
                 if (current.currentStation?.id == transitionedStation.id) {
                     current
@@ -126,6 +136,9 @@ class UnifiedRadioController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (_state.value.mode != RadioMode.ONLINE) return
             val controller = mediaController ?: return
+            if (isPlaying) {
+                failedStationIdsInCycle.clear()
+            }
             _state.update { current ->
                 current.copy(
                     playbackState = mapPlayerState(controller.playbackState, isPlaying),
@@ -137,6 +150,9 @@ class UnifiedRadioController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (_state.value.mode != RadioMode.ONLINE) return
             val controller = mediaController ?: return
+            if (playbackState == Player.STATE_READY && controller.isPlaying) {
+                failedStationIdsInCycle.clear()
+            }
             _state.update { current ->
                 current.copy(
                     playbackState = mapPlayerState(playbackState, controller.isPlaying),
@@ -180,10 +196,37 @@ class UnifiedRadioController(
         override fun onPlayerError(error: PlaybackException) {
             if (_state.value.mode != RadioMode.ONLINE) return
             Log.w(TAG, "Online playback error: ${error.errorCodeName}", error)
+
+            val failedStation = _state.value.currentStation
+            if (failedStation != null) {
+                failedStationIdsInCycle.add(failedStation.id)
+            }
+
+            val queue = StationRepository.activeQueue.value
+            val nextCandidate = findNextUntriedInQueue(queue, failedStation?.id)
+            if (nextCandidate != null && nextCandidate.id != failedStation?.id) {
+                _state.update { current ->
+                    current.copy(
+                        errorMessage = "Station offline — tuning next in queue",
+                        errorEventId = current.errorEventId + 1L,
+                    )
+                }
+                startOnlineStreamOnMain(nextCandidate, clearError = false)
+                return
+            }
+
+            // All stations in the active queue failed — stop gracefully and NEVER jump to another region
+            val activeRegion = StationRepository.selectedRegion.value
+            val finalMessage = if (activeRegion != IndianStates.ALL_STATES) {
+                "No reachable stations in $activeRegion"
+            } else {
+                mapPlaybackError(error)
+            }
+            runCatching { mediaController?.pause() }
             _state.update { current ->
                 current.copy(
                     playbackState = PlaybackState.ERROR,
-                    errorMessage = mapPlaybackError(error),
+                    errorMessage = finalMessage,
                     errorEventId = current.errorEventId + 1L,
                 )
             }
@@ -238,6 +281,7 @@ class UnifiedRadioController(
                 controllerFuture = null
                 val hadPendingPlay = pendingOnlinePlayStation != null
                 pendingOnlinePlayStation = null
+                pendingPreparedStation = null
                 if (hadPendingPlay && _state.value.mode == RadioMode.ONLINE) {
                     _state.update {
                         it.copy(
@@ -257,6 +301,7 @@ class UnifiedRadioController(
             controllerFuture = null
             val hadPending = pendingOnlinePlayStation != null
             pendingOnlinePlayStation = null
+            pendingPreparedStation = null
             if (hadPending && _state.value.mode == RadioMode.ONLINE) {
                 _state.update {
                     it.copy(
@@ -277,18 +322,33 @@ class UnifiedRadioController(
         mediaController = controller
         controller.addListener(playerListener)
 
-        val queued = pendingOnlinePlayStation
-        if (queued != null && _state.value.mode == RadioMode.ONLINE) {
+        val queuedPlay = pendingOnlinePlayStation
+        if (queuedPlay != null && _state.value.mode == RadioMode.ONLINE) {
             pendingOnlinePlayStation = null
-            startOnlineStreamOnMain(queued)
+            pendingPreparedStation = null
+            startOnlineStreamOnMain(queuedPlay)
+            return
+        }
+
+        val queuedPrepared = pendingPreparedStation
+        if (queuedPrepared != null && _state.value.mode == RadioMode.ONLINE) {
+            pendingPreparedStation = null
+            prepareStationPausedOnMain(queuedPrepared)
             return
         }
 
         val activeMediaId = controller.currentMediaItem?.mediaId
         val activeStation = activeMediaId?.let { StationRepository.findById(it) }
+        val activeRegion = StationRepository.selectedRegion.value
         if (activeStation != null &&
             (controller.isPlaying || controller.playbackState == Player.STATE_BUFFERING)
         ) {
+            if (activeRegion != IndianStates.ALL_STATES &&
+                !StationRepository.matchesRegion(activeStation, activeRegion)
+            ) {
+                syncWithActiveRegion(activeRegion, StationRepository.activeQueue.value)
+                return
+            }
             val liveSpec = extractAudioQualitySpec(controller.currentTracks, activeStation)
             _state.update { current ->
                 current.copy(
@@ -309,6 +369,7 @@ class UnifiedRadioController(
 
             if (mode == RadioMode.OFFLINE) {
                 pendingOnlinePlayStation = null
+                pendingPreparedStation = null
                 runCatching { mediaController?.pause() }
                 fmTuner.refreshAntennaState()
                 val targetFmFreq = if (_state.value.isCurrentStationAm) {
@@ -333,16 +394,19 @@ class UnifiedRadioController(
                 }
             } else {
                 fmTuner.pause()
-                val matchedStation = StationRepository.findClosestStation(_state.value.frequencyMhz)
-                _state.update { current ->
-                    current.copy(
-                        mode = RadioMode.ONLINE,
-                        currentStation = matchedStation,
-                        frequencyMhz = matchedStation.frequencyMhz,
-                        audioQualitySpec = matchedStation.bitrateLabel,
-                        playbackState = PlaybackState.STOPPED,
-                        errorMessage = null,
-                    )
+                val queue = StationRepository.activeQueue.value
+                val matchedStation = StationRepository.findClosestInQueue(_state.value.frequencyMhz, queue)
+                    ?: queue.firstOrNull()
+                if (matchedStation != null) {
+                    selectStation(matchedStation, autoPlay = false)
+                } else {
+                    _state.update { current ->
+                        current.copy(
+                            mode = RadioMode.ONLINE,
+                            playbackState = PlaybackState.STOPPED,
+                            errorMessage = null,
+                        )
+                    }
                 }
             }
         }
@@ -350,6 +414,7 @@ class UnifiedRadioController(
 
     override fun selectStation(station: RadioStation, autoPlay: Boolean) {
         runOnMain {
+            failedStationIdsInCycle.clear()
             if (_state.value.mode == RadioMode.OFFLINE) {
                 fmTuner.pause()
             }
@@ -365,11 +430,43 @@ class UnifiedRadioController(
                 )
             }
             if (autoPlay) {
+                pendingPreparedStation = null
                 startOnlineStreamOnMain(station)
             } else {
                 pendingOnlinePlayStation = null
-                runCatching { mediaController?.pause() }
+                prepareStationPausedOnMain(station)
             }
+        }
+    }
+
+    override fun syncWithActiveRegion(region: String, queue: List<RadioStation>) {
+        runOnMain {
+            failedStationIdsInCycle.clear()
+            val current = _state.value
+            if (current.mode != RadioMode.ONLINE) return@runOnMain
+
+            if (queue.isEmpty()) {
+                pendingOnlinePlayStation = null
+                pendingPreparedStation = null
+                runCatching { mediaController?.pause() }
+                _state.update {
+                    it.copy(
+                        playbackState = PlaybackState.STOPPED,
+                        errorMessage = null,
+                    )
+                }
+                return@runOnMain
+            }
+
+            val currentStation = current.currentStation
+            val isCurrentInQueue = currentStation != null && queue.any { it.id == currentStation.id }
+            if (isCurrentInQueue) {
+                return@runOnMain
+            }
+
+            val target = queue.first()
+            val shouldAutoPlay = current.isPlaying || current.isBuffering
+            selectStation(target, autoPlay = shouldAutoPlay)
         }
     }
 
@@ -380,7 +477,7 @@ class UnifiedRadioController(
             if (_state.value.mode == RadioMode.OFFLINE) {
                 fmTuner.tune(snapped)
             } else {
-                val nearby = StationRepository.findExactOrNearbyStation(snapped, toleranceMhz = 0.35f)
+                val nearby = StationRepository.findExactOrNearbyInQueue(snapped, toleranceMhz = 0.35f)
                 _state.update { current ->
                     current.copy(
                         frequencyMhz = snapped,
@@ -407,7 +504,7 @@ class UnifiedRadioController(
                 fmTuner.tune(finalFreq)
             } else {
                 val wasActive = _state.value.isPlaying || _state.value.isBuffering
-                val closest = StationRepository.findClosestStation(snapped)
+                val closest = StationRepository.findClosestInQueue(snapped) ?: return@runOnMain
                 selectStation(closest, autoPlay = wasActive)
             }
         }
@@ -420,7 +517,7 @@ class UnifiedRadioController(
             if (_state.value.mode == RadioMode.OFFLINE) {
                 fmTuner.tune(nextFreq)
             } else {
-                val nearby = StationRepository.findExactOrNearbyStation(nextFreq, toleranceMhz = 0.15f)
+                val nearby = StationRepository.findExactOrNearbyInQueue(nextFreq, toleranceMhz = 0.15f)
                 val wasActive = _state.value.isPlaying || _state.value.isBuffering
                 _state.update { current ->
                     current.copy(
@@ -429,6 +526,7 @@ class UnifiedRadioController(
                     )
                 }
                 if (nearby != null && wasActive && mediaController?.currentMediaItem?.mediaId != nearby.id) {
+                    failedStationIdsInCycle.clear()
                     startOnlineStreamOnMain(nearby)
                 }
             }
@@ -454,8 +552,15 @@ class UnifiedRadioController(
                 return@runOnMain
             }
 
-            val station = current.currentStation
-                ?: StationRepository.findClosestStation(current.frequencyMhz)
+            val queue = StationRepository.activeQueue.value
+            val currentStation = current.currentStation
+            val station = when {
+                currentStation != null && (queue.isEmpty() || queue.any { it.id == currentStation.id }) ->
+                    currentStation
+                else -> StationRepository.findClosestInQueue(current.frequencyMhz, queue)
+                    ?: queue.firstOrNull()
+                    ?: return@runOnMain
+            }
             val controller = mediaController
 
             if (controller != null &&
@@ -474,6 +579,7 @@ class UnifiedRadioController(
                     startOnlineStreamOnMain(station)
                 }
             } else {
+                failedStationIdsInCycle.clear()
                 startOnlineStreamOnMain(station)
             }
         }
@@ -502,10 +608,8 @@ class UnifiedRadioController(
             if (current.mode == RadioMode.OFFLINE) {
                 fmTuner.seekDown()
             } else {
-                val prev = StationRepository.previousStation(
-                    currentStationId = current.currentStation?.id,
-                    currentFrequencyMhz = current.frequencyMhz,
-                )
+                val prev = StationRepository.previousInQueue(current.currentStation?.id)
+                    ?: return@runOnMain
                 selectStation(prev, autoPlay = current.isPlaying || current.isBuffering)
             }
         }
@@ -517,10 +621,8 @@ class UnifiedRadioController(
             if (current.mode == RadioMode.OFFLINE) {
                 fmTuner.seekUp()
             } else {
-                val next = StationRepository.nextStation(
-                    currentStationId = current.currentStation?.id,
-                    currentFrequencyMhz = current.frequencyMhz,
-                )
+                val next = StationRepository.nextInQueue(current.currentStation?.id)
+                    ?: return@runOnMain
                 selectStation(next, autoPlay = current.isPlaying || current.isBuffering)
             }
         }
@@ -535,9 +637,10 @@ class UnifiedRadioController(
                 return@runOnMain
             }
 
-            val all = StationRepository.stations
-            if (all.isEmpty()) return@runOnMain
-            val pool = all.filter { it.id != current.currentStation?.id }.ifEmpty { all }
+            // Strictly shuffle inside the active regional / category queue
+            val queue = StationRepository.activeQueue.value
+            if (queue.isEmpty()) return@runOnMain
+            val pool = queue.filter { it.id != current.currentStation?.id }.ifEmpty { queue }
             val picked = pool[Random.nextInt(pool.size)]
             selectStation(picked, autoPlay = true)
         }
@@ -554,7 +657,14 @@ class UnifiedRadioController(
     override fun retryOnlineStream() {
         runOnMain {
             if (_state.value.mode != RadioMode.ONLINE) return@runOnMain
-            val station = _state.value.currentStation ?: StationRepository.getDefaultStation()
+            failedStationIdsInCycle.clear()
+            val queue = StationRepository.activeQueue.value
+            val currentStation = _state.value.currentStation
+            val station = when {
+                currentStation != null && (queue.isEmpty() || queue.any { it.id == currentStation.id }) ->
+                    currentStation
+                else -> queue.firstOrNull() ?: return@runOnMain
+            }
             startOnlineStreamOnMain(station)
         }
     }
@@ -563,6 +673,8 @@ class UnifiedRadioController(
         runOnMain {
             isReleased = true
             pendingOnlinePlayStation = null
+            pendingPreparedStation = null
+            failedStationIdsInCycle.clear()
             unregisterNoisyReceiver()
             runCatching { mediaController?.removeListener(playerListener) }
             controllerFuture?.let { future ->
@@ -575,14 +687,50 @@ class UnifiedRadioController(
         }
     }
 
-    private fun startOnlineStreamOnMain(station: RadioStation) {
+    private fun findNextUntriedInQueue(
+        queue: List<RadioStation>,
+        currentStationId: String?,
+    ): RadioStation? {
+        if (queue.isEmpty()) return null
+        val startIndex = if (currentStationId != null) {
+            queue.indexOfFirst { it.id == currentStationId }
+        } else {
+            -1
+        }
+        val size = queue.size
+        for (offset in 1..size) {
+            val idx = if (startIndex >= 0) (startIndex + offset) % size else (offset - 1) % size
+            val candidate = queue[idx]
+            if (candidate.id !in failedStationIdsInCycle) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun prepareStationPausedOnMain(station: RadioStation) {
+        val controller = mediaController
+        if (controller == null || !controller.isConnected) {
+            pendingPreparedStation = station
+            connect()
+            return
+        }
+        val mediaItem = WaveFmPlaybackService.buildStationMediaItem(station)
+        runCatching {
+            controller.pause()
+            controller.setMediaItem(mediaItem)
+            controller.prepare()
+        }
+    }
+
+    private fun startOnlineStreamOnMain(station: RadioStation, clearError: Boolean = true) {
         _state.update {
             it.copy(
                 currentStation = station,
                 frequencyMhz = station.frequencyMhz,
                 audioQualitySpec = station.bitrateLabel,
                 playbackState = PlaybackState.BUFFERING,
-                errorMessage = null,
+                errorMessage = if (clearError) null else it.errorMessage,
             )
         }
 

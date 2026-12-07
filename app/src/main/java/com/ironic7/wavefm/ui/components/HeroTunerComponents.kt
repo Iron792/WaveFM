@@ -81,7 +81,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val HeroCardShape = RoundedCornerShape(28.dp)
+private val HeroCardShape = RoundedCornerShape(24.dp)
 
 @Composable
 fun HeroTunerCard(

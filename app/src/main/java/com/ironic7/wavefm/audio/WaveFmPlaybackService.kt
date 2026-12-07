@@ -179,6 +179,7 @@ class WaveFmPlaybackService : MediaSessionService() {
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction == ACTION_TOGGLE_FAVORITE) {
                     val stationId = exoPlayer?.currentMediaItem?.mediaId
+                        ?: StationRepository.activeQueue.value.firstOrNull()?.id
                         ?: StationRepository.getDefaultStation().id
                     serviceScope.launch(Dispatchers.IO) {
                         preferencesRepository.toggleFavoriteStation(stationId)
@@ -194,10 +195,13 @@ class WaveFmPlaybackService : MediaSessionService() {
             .setCallback(callback)
             .build()
 
-        // Keep notification favorite heart synced with DataStore preferences in real time
+        // Keep notification favorite heart and active regional queue synced with DataStore preferences
         serviceScope.launch {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 favoriteStationIds = prefs.favoriteStationIds
+                if (StationRepository.selectedRegion.value != prefs.selectedRegion) {
+                    StationRepository.setSelectedRegion(prefs.selectedRegion)
+                }
                 updateNotificationFavoriteButton()
             }
         }
@@ -329,14 +333,16 @@ class WaveFmPlaybackService : MediaSessionService() {
             }
         }
 
-        override fun hasPreviousMediaItem(): Boolean = true
+        override fun hasPreviousMediaItem(): Boolean =
+            StationRepository.activeQueue.value.isNotEmpty()
 
-        override fun hasNextMediaItem(): Boolean = true
+        override fun hasNextMediaItem(): Boolean =
+            StationRepository.activeQueue.value.isNotEmpty()
 
         override fun seekToPrevious() {
             val active = currentActiveStation()
-            val currentFreq = active?.frequencyMhz ?: 98.3f
-            playStationDirectly(StationRepository.previousStation(active?.id, currentFreq))
+            val prev = StationRepository.previousInQueue(active?.id) ?: return
+            playStationDirectly(prev)
         }
 
         override fun seekToPreviousMediaItem() {
@@ -345,8 +351,8 @@ class WaveFmPlaybackService : MediaSessionService() {
 
         override fun seekToNext() {
             val active = currentActiveStation()
-            val currentFreq = active?.frequencyMhz ?: 98.3f
-            playStationDirectly(StationRepository.nextStation(active?.id, currentFreq))
+            val next = StationRepository.nextInQueue(active?.id) ?: return
+            playStationDirectly(next)
         }
 
         override fun seekToNextMediaItem() {

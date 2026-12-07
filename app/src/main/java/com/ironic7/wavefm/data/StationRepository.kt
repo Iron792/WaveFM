@@ -300,24 +300,105 @@ object StationRepository {
     )
     val stationsFlow: StateFlow<List<RadioStation>> = _stationsFlow.asStateFlow()
 
+    private val _selectedRegion = MutableStateFlow(IndianStates.ALL_STATES)
+    val selectedRegion: StateFlow<String> = _selectedRegion.asStateFlow()
+
+    private val _activeQueue = MutableStateFlow<List<RadioStation>>(_stationsFlow.value)
+    val activeQueue: StateFlow<List<RadioStation>> = _activeQueue.asStateFlow()
+
+    private var activeCategoryFilter: String? = null
+    private var activeFavoriteIds: Set<String> = defaultFavoriteIds
+
     private val _isLoadingLive = MutableStateFlow(false)
     val isLoadingLive: StateFlow<Boolean> = _isLoadingLive.asStateFlow()
 
     val stations: List<RadioStation>
         get() = _stationsFlow.value
 
-    fun getSavedSelectedState(context: Context): String {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val stored = prefs.getString(KEY_SELECTED_STATE, IndianStates.ALL_STATES)
-            ?: IndianStates.ALL_STATES
-        return if (IndianStates.isValidRegion(stored)) stored else IndianStates.ALL_STATES
+    /**
+     * Strict normalized region matcher:
+     * - When [region] is "All States", matches every station.
+     * - When [region] is a specific Indian State/UT, matches ONLY stations whose canonical
+     *   state or mapped city (e.g., Bhopal/Indore/Ujjain -> Madhya Pradesh) belongs to [region].
+     * - Never matches unrelated states or "National" fallback stations when a specific region is set.
+     */
+    fun matchesRegion(station: RadioStation, region: String): Boolean {
+        if (region == IndianStates.ALL_STATES) return true
+        val canonicalState = resolveCanonicalState(station)
+        return canonicalState.equals(region, ignoreCase = true)
     }
 
-    fun saveSelectedState(context: Context, stateName: String): String {
-        val valid = if (IndianStates.isValidRegion(stateName)) stateName else IndianStates.ALL_STATES
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit { putString(KEY_SELECTED_STATE, valid) }
-        return valid
+    fun resolveCanonicalState(station: RadioStation): String {
+        val raw = station.state.trim()
+        if (raw.isNotEmpty() && !raw.equals(IndianStates.NATIONAL, ignoreCase = true)) {
+            if (IndianStates.isValidRegion(raw) && raw != IndianStates.ALL_STATES) {
+                return raw
+            }
+        }
+        return IndianStates.normalizeIndianState(
+            rawState = raw,
+            name = station.name,
+            tags = station.genre,
+            language = station.language,
+            location = station.location,
+        )
+    }
+
+    fun stationsForRegion(
+        region: String,
+        allStations: List<RadioStation> = _stationsFlow.value,
+    ): List<RadioStation> {
+        if (region == IndianStates.ALL_STATES) return allStations
+        return allStations.filter { matchesRegion(it, region) }
+    }
+
+    /**
+     * Updates the single-source selected region and immediately rebuilds [activeQueue]
+     * strictly locked to that region.
+     */
+    fun setSelectedRegion(region: String): List<RadioStation> {
+        val valid = if (IndianStates.isValidRegion(region)) region else IndianStates.ALL_STATES
+        _selectedRegion.value = valid
+        return rebuildActiveQueue()
+    }
+
+    /**
+     * Syncs active category / favorite context for queue derivation when in "All States" mode,
+     * while strictly enforcing the regional boundary whenever a specific state is selected.
+     */
+    fun updateQueueContext(
+        region: String,
+        selectedGenre: String?,
+        favoriteIds: Set<String>,
+    ): List<RadioStation> {
+        val valid = if (IndianStates.isValidRegion(region)) region else IndianStates.ALL_STATES
+        _selectedRegion.value = valid
+        activeCategoryFilter = selectedGenre
+        activeFavoriteIds = favoriteIds
+        return rebuildActiveQueue()
+    }
+
+    private fun publishStations(updatedStations: List<RadioStation>) {
+        _stationsFlow.value = updatedStations
+        rebuildActiveQueue(updatedStations)
+    }
+
+    private fun rebuildActiveQueue(
+        allStations: List<RadioStation> = _stationsFlow.value,
+    ): List<RadioStation> {
+        val region = _selectedRegion.value
+        val computed = if (region != IndianStates.ALL_STATES) {
+            // Hard rule: when a specific region is set, activeQueue contains ONLY stations in that region
+            stationsForRegion(region, allStations)
+        } else {
+            when (val genre = activeCategoryFilter) {
+                null -> allStations
+                FILTER_FAVORITES -> allStations.filter { it.id in activeFavoriteIds }.ifEmpty { allStations }
+                else -> allStations.filter { it.genre.equals(genre, ignoreCase = true) }.ifEmpty { allStations }
+            }
+        }
+        _activeQueue.value = computed
+        return computed
     }
 
     /**
@@ -346,18 +427,22 @@ object StationRepository {
         if (!cachedJson.isNullOrBlank()) {
             val cachedList = IndianRadioApiClient.deserializeCachedStations(cachedJson)
             if (cachedList.isNotEmpty()) {
-                _stationsFlow.value = mergeDirectory(
-                    existingOrLive = cachedList,
-                    resolvedBhopal = bhopalStations,
-                    customs = snapshotCustom,
+                publishStations(
+                    mergeDirectory(
+                        existingOrLive = cachedList,
+                        resolvedBhopal = bhopalStations,
+                        customs = snapshotCustom,
+                    )
                 )
                 hasValidCache = true
             }
         } else if (snapshotCustom.isNotEmpty()) {
-            _stationsFlow.value = mergeDirectory(
-                existingOrLive = emptyList(),
-                resolvedBhopal = bhopalStations,
-                customs = snapshotCustom,
+            publishStations(
+                mergeDirectory(
+                    existingOrLive = emptyList(),
+                    resolvedBhopal = bhopalStations,
+                    customs = snapshotCustom,
+                )
             )
         }
 
@@ -381,10 +466,12 @@ object StationRepository {
                     customs = emptyList(),
                 )
                 val currentCustoms = synchronized(customStationsList) { customStationsList.toList() }
-                _stationsFlow.value = mergeDirectory(
-                    existingOrLive = mergedNonCustom,
-                    resolvedBhopal = resolvedBhopal,
-                    customs = currentCustoms,
+                publishStations(
+                    mergeDirectory(
+                        existingOrLive = mergedNonCustom,
+                        resolvedBhopal = resolvedBhopal,
+                        customs = currentCustoms,
+                    )
                 )
                 prefs.edit {
                     putString(KEY_CACHED_STATIONS, IndianRadioApiClient.serializeStations(mergedNonCustom))
@@ -407,9 +494,7 @@ object StationRepository {
         if (stateName == IndianStates.ALL_STATES || !IndianStates.isValidRegion(stateName)) {
             return@withContext
         }
-        val currentStateCount = _stationsFlow.value.count {
-            it.state.equals(stateName, ignoreCase = true)
-        }
+        val currentStateCount = _stationsFlow.value.count { matchesRegion(it, stateName) }
         if (currentStateCount >= MIN_STATIONS_BEFORE_STATE_FETCH && stateName in fetchedStatesThisSession) {
             return@withContext
         }
@@ -428,10 +513,12 @@ object StationRepository {
                     customs = emptyList(),
                 )
                 val currentCustoms = synchronized(customStationsList) { customStationsList.toList() }
-                _stationsFlow.value = mergeDirectory(
-                    existingOrLive = mergedNonCustom,
-                    resolvedBhopal = bhopalStations,
-                    customs = currentCustoms,
+                publishStations(
+                    mergeDirectory(
+                        existingOrLive = mergedNonCustom,
+                        resolvedBhopal = bhopalStations,
+                        customs = currentCustoms,
+                    )
                 )
                 val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit {
@@ -460,16 +547,22 @@ object StationRepository {
                 break
             }
         }
+        val activeRegion = _selectedRegion.value
+        val stationState = if (activeRegion != IndianStates.ALL_STATES) {
+            activeRegion
+        } else {
+            IndianStates.NATIONAL
+        }
         val station = RadioStation(
             id = "custom_${System.currentTimeMillis()}",
             name = name.trim(),
             frequencyMhz = chosenFreq,
             streamUrl = streamUrl.trim(),
             genre = "Indie",
-            location = "Custom, IN",
+            location = if (stationState == IndianStates.NATIONAL) "Custom, IN" else "$stationState, IN",
             bitrateLabel = if (streamUrl.contains(".m3u8", ignoreCase = true)) "HLS Stream" else "Custom Stream",
             language = "Custom",
-            state = IndianStates.NATIONAL,
+            state = stationState,
         )
         val snapshotCustom: List<RadioStation>
         synchronized(customStationsList) {
@@ -480,10 +573,12 @@ object StationRepository {
         prefs.edit {
             putString(KEY_CUSTOM_STATIONS, IndianRadioApiClient.serializeStations(snapshotCustom))
         }
-        _stationsFlow.value = mergeDirectory(
-            existingOrLive = _stationsFlow.value.filter { !it.id.startsWith("custom_") },
-            resolvedBhopal = bhopalStations,
-            customs = snapshotCustom,
+        publishStations(
+            mergeDirectory(
+                existingOrLive = _stationsFlow.value.filter { !it.id.startsWith("custom_") },
+                resolvedBhopal = bhopalStations,
+                customs = snapshotCustom,
+            )
         )
         station
     }
@@ -545,25 +640,48 @@ object StationRepository {
         return merged.sortedWith(stationOrderComparator)
     }
 
-    fun getDefaultStation(): RadioStation =
-        stations.firstOrNull { it.id == "radio_mirchi_983" }
-            ?: stations.firstOrNull { !it.isAmStation && abs(it.frequencyMhz - 98.3f) < 0.2f }
+    fun getDefaultStation(): RadioStation {
+        val queue = _activeQueue.value
+        if (_selectedRegion.value != IndianStates.ALL_STATES && queue.isNotEmpty()) {
+            return queue.first()
+        }
+        return queue.firstOrNull { it.id == "radio_mirchi_983" }
+            ?: queue.firstOrNull { !it.isAmStation && abs(it.frequencyMhz - 98.3f) < 0.2f }
+            ?: queue.firstOrNull()
             ?: stations.first()
+    }
 
     fun findById(id: String): RadioStation? = stations.firstOrNull { it.id == id }
 
-    fun findClosestStation(frequencyMhz: Float): RadioStation {
-        val fmList = stations.filter { !it.isAmStation }.ifEmpty { stations }
+    fun findClosestInQueue(
+        frequencyMhz: Float,
+        queue: List<RadioStation> = _activeQueue.value,
+    ): RadioStation? {
+        if (queue.isEmpty()) return null
+        val fmList = queue.filter { !it.isAmStation }.ifEmpty { queue }
         val snapped = FmBandConfig.snapFrequency(frequencyMhz)
         return fmList.minBy { abs(it.frequencyMhz - snapped) }
     }
 
-    fun findExactOrNearbyStation(frequencyMhz: Float, toleranceMhz: Float = 0.45f): RadioStation? {
-        val fmList = stations.filter { !it.isAmStation }
+    fun findExactOrNearbyInQueue(
+        frequencyMhz: Float,
+        toleranceMhz: Float = 0.45f,
+        queue: List<RadioStation> = _activeQueue.value,
+    ): RadioStation? {
+        val fmList = queue.filter { !it.isAmStation }
         if (fmList.isEmpty()) return null
         val snapped = FmBandConfig.snapFrequency(frequencyMhz)
         val closest = fmList.minBy { abs(it.frequencyMhz - snapped) }
         return if (abs(closest.frequencyMhz - snapped) <= toleranceMhz) closest else null
+    }
+
+    fun findClosestStation(frequencyMhz: Float): RadioStation {
+        return findClosestInQueue(frequencyMhz, _activeQueue.value)
+            ?: stations.first()
+    }
+
+    fun findExactOrNearbyStation(frequencyMhz: Float, toleranceMhz: Float = 0.45f): RadioStation? {
+        return findExactOrNearbyInQueue(frequencyMhz, toleranceMhz, _activeQueue.value)
     }
 
     /**
@@ -588,26 +706,54 @@ object StationRepository {
         )
     }
 
-    fun nextStation(currentStationId: String?, currentFrequencyMhz: Float): RadioStation {
-        val list = stations
-        if (list.isEmpty()) return fallbackStations.first()
-        if (currentStationId != null) {
-            val idx = list.indexOfFirst { it.id == currentStationId }
-            if (idx >= 0) return list[(idx + 1) % list.size]
+    /**
+     * Strictly circular Next navigation locked to [queue] (defaults to [activeQueue]).
+     */
+    fun nextInQueue(
+        currentStationId: String?,
+        queue: List<RadioStation> = _activeQueue.value,
+    ): RadioStation? {
+        if (queue.isEmpty()) return null
+        val currentIndex = if (currentStationId != null) {
+            queue.indexOfFirst { it.id == currentStationId }
+        } else {
+            -1
         }
-        val snapped = FmBandConfig.snapFrequency(currentFrequencyMhz)
-        return list.firstOrNull { !it.isAmStation && it.frequencyMhz > snapped + 0.05f } ?: list.first()
+        val nextIndex = if (currentIndex >= 0) (currentIndex + 1) % queue.size else 0
+        return queue[nextIndex]
+    }
+
+    /**
+     * Strictly circular Previous navigation locked to [queue] (defaults to [activeQueue]).
+     */
+    fun previousInQueue(
+        currentStationId: String?,
+        queue: List<RadioStation> = _activeQueue.value,
+    ): RadioStation? {
+        if (queue.isEmpty()) return null
+        val currentIndex = if (currentStationId != null) {
+            queue.indexOfFirst { it.id == currentStationId }
+        } else {
+            -1
+        }
+        val prevIndex = if (currentIndex >= 0) {
+            (currentIndex - 1 + queue.size) % queue.size
+        } else {
+            queue.lastIndex
+        }
+        return queue[prevIndex]
+    }
+
+    fun nextStation(currentStationId: String?, currentFrequencyMhz: Float): RadioStation {
+        val queue = _activeQueue.value
+        nextInQueue(currentStationId, queue)?.let { return it }
+        return fallbackStations.first()
     }
 
     fun previousStation(currentStationId: String?, currentFrequencyMhz: Float): RadioStation {
-        val list = stations
-        if (list.isEmpty()) return fallbackStations.first()
-        if (currentStationId != null) {
-            val idx = list.indexOfFirst { it.id == currentStationId }
-            if (idx >= 0) return list[(idx - 1 + list.size) % list.size]
-        }
-        val snapped = FmBandConfig.snapFrequency(currentFrequencyMhz)
-        return list.lastOrNull { !it.isAmStation && it.frequencyMhz < snapped - 0.05f } ?: list.last()
+        val queue = _activeQueue.value
+        previousInQueue(currentStationId, queue)?.let { return it }
+        return fallbackStations.first()
     }
 
     fun nextStation(currentFrequencyMhz: Float): RadioStation =
