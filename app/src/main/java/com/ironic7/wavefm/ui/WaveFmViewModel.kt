@@ -35,9 +35,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+enum class WaveFmTab {
+    TUNER,
+    STATIONS,
+    SETTINGS,
+}
+
 @Immutable
 data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
+    val activeTab: WaveFmTab = WaveFmTab.TUNER,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = true,
@@ -48,8 +55,6 @@ data class WaveFmUiState(
     val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
     val isCurrentFavorite: Boolean = false,
     val isLoadingStations: Boolean = false,
-    val showSettingsSheet: Boolean = false,
-    val showStationsSheet: Boolean = false,
     val showSleepTimerSheet: Boolean = false,
     val showStreamInfoSheet: Boolean = false,
     val showStatePickerSheet: Boolean = false,
@@ -71,9 +76,8 @@ data class WaveFmUiState(
 }
 
 private data class UtilityUiState(
+    val activeTab: WaveFmTab = WaveFmTab.TUNER,
     val sleepTimerRemainingSeconds: Int? = null,
-    val showSettingsSheet: Boolean = false,
-    val showStationsSheet: Boolean = false,
     val showSleepTimerSheet: Boolean = false,
     val showStreamInfoSheet: Boolean = false,
     val showStatePickerSheet: Boolean = false,
@@ -104,6 +108,8 @@ class WaveFmViewModel(
     private val preferencesRepository = WaveFmPreferencesRepository(application)
     private val radioController: RadioController = UnifiedRadioController(application)
     private val volumeMonitor = SystemVolumeMonitor(application)
+    private val _isInitialStateReady = MutableStateFlow(false)
+    val isInitialStateReady: StateFlow<Boolean> = _isInitialStateReady
     private val utilityState = MutableStateFlow(
         UtilityUiState(
             selectedState = StationRepository.getSavedSelectedState(application),
@@ -205,7 +211,7 @@ class WaveFmViewModel(
         volumeMonitor.start()
         radioController.connect()
         viewModelScope.launch {
-            runCatching {
+            try {
                 val saved = withContext(Dispatchers.IO) {
                     preferencesRepository.preferencesFlow.first()
                 }
@@ -219,6 +225,10 @@ class WaveFmViewModel(
                         radioController.selectStation(station, autoPlay = false)
                     }
                 }
+            } catch (_: Throwable) {
+                // Keep default theme and fallback station cleanly
+            } finally {
+                _isInitialStateReady.value = true
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -399,20 +409,8 @@ class WaveFmViewModel(
         }
     }
 
-    fun onOpenSettingsSheet() {
-        utilityState.update { it.copy(showSettingsSheet = true) }
-    }
-
-    fun onDismissSettingsSheet() {
-        utilityState.update { it.copy(showSettingsSheet = false) }
-    }
-
-    fun onOpenStationsSheet() {
-        utilityState.update { it.copy(showStationsSheet = true) }
-    }
-
-    fun onDismissStationsSheet() {
-        utilityState.update { it.copy(showStationsSheet = false) }
+    fun onSelectTab(tab: WaveFmTab) {
+        utilityState.update { it.copy(activeTab = tab) }
     }
 
     fun onOpenSleepTimerSheet() {
@@ -495,6 +493,7 @@ class WaveFmViewModel(
 
         return WaveFmUiState(
             radio = radioState,
+            activeTab = utility.activeTab,
             themeMode = prefs.themeMode,
             amoledBlack = prefs.amoledBlack,
             dynamicColor = prefs.dynamicColor,
@@ -505,8 +504,6 @@ class WaveFmViewModel(
             favoriteStationIds = directory.favoriteStationIds,
             isCurrentFavorite = isCurrentFavorite,
             isLoadingStations = directory.isLoadingLive,
-            showSettingsSheet = utility.showSettingsSheet,
-            showStationsSheet = utility.showStationsSheet,
             showSleepTimerSheet = utility.showSleepTimerSheet,
             showStreamInfoSheet = utility.showStreamInfoSheet,
             showStatePickerSheet = utility.showStatePickerSheet,

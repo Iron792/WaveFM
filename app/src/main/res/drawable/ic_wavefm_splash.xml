@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Safe-zone WaveFM radio broadcast emblem (centered inside 66dp inner circle) -->
+    <path
+        android:pathData="M54,30A24,24 0 1,1 54,78A24,24 0 1,1 54,30Z"
+        android:fillColor="#E94560"
+        android:fillAlpha="0.14" />
+    <path
+        android:pathData="M39.5,39.5A20.5,20.5 0 0,0 39.5,68.5"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E94560"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M68.5,39.5A20.5,20.5 0 0,1 68.5,68.5"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E94560"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M45,45A12.7,12.7 0 0,0 45,63"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E94560"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M63,45A12.7,12.7 0 0,1 63,63"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E94560"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,48.5A5.5,5.5 0 1,1 54,59.5A5.5,5.5 0 1,1 54,48.5Z"
+        android:fillColor="#E94560" />
+</vector>

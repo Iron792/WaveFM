@@ -81,7 +81,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val HeroCardShape = RoundedCornerShape(24.dp)
+private val HeroCardShape = RoundedCornerShape(28.dp)
 
 @Composable
 fun HeroTunerCard(
@@ -97,7 +97,7 @@ fun HeroTunerCard(
     val targetCardTop = if (isDarkSurface) {
         palette.cardTopColor
     } else {
-        activeAccent.copy(alpha = 0.11f).compositeOver(lightCardBase)
+        activeAccent.copy(alpha = 0.14f).compositeOver(lightCardBase)
     }
     val targetCardBottom = if (isDarkSurface) {
         palette.cardBottomColor
@@ -121,6 +121,22 @@ fun HeroTunerCard(
         label = "heroAccent",
     )
 
+    // Draw-phase-only concentric radio wave pulse (zero recompositions/frame at 60/90/120/144Hz)
+    val ringPulseState: State<Float> = if (radio.isPlaying || radio.isBuffering) {
+        val transition = rememberInfiniteTransition(label = "hero_rings")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "ringPulse",
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
     val cardBorderColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.12f)
     } else {
@@ -132,9 +148,9 @@ fun HeroTunerCard(
         MaterialTheme.colorScheme.onSurface
     }
     val noticeSurfaceColor = if (isDarkSurface) {
-        Color.Black.copy(alpha = 0.36f)
+        Color.Black.copy(alpha = 0.40f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     }
     val noticeBorderColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.14f)
@@ -142,7 +158,7 @@ fun HeroTunerCard(
         animatedAccent.copy(alpha = 0.24f)
     }
     val noticeTextColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.88f)
+        Color.White.copy(alpha = 0.90f)
     } else {
         MaterialTheme.colorScheme.onSurface
     }
@@ -166,7 +182,7 @@ fun HeroTunerCard(
             .fillMaxWidth()
             .clip(HeroCardShape)
             .drawBehind {
-                // Deferred Draw-phase gradient & acoustic rings: zero recomposition while colors animate
+                // 1. Base ambient gradient
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -175,19 +191,49 @@ fun HeroTunerCard(
                         ),
                     ),
                 )
-                val center = Offset(size.width * 0.5f, size.height * 0.45f)
-                val baseRadius = size.minDimension * 0.34f
+                // 2. Animated concentric radio wave rings (read strictly inside Draw phase)
+                val center = Offset(size.width * 0.5f, size.height * 0.46f)
+                val minDim = size.minDimension
+                val pulse = ringPulseState.value
+                val ringCount = 3
+                for (i in 0 until ringCount) {
+                    val phase = (pulse + i.toFloat() / ringCount) % 1f
+                    val radius = minDim * (0.24f + phase * 0.58f)
+                    val fadeAlpha = (1f - phase).coerceIn(0f, 1f)
+                    val baseAlpha = if (isDarkSurface) 0.16f else 0.18f
+                    drawCircle(
+                        color = animatedAccent.copy(alpha = baseAlpha * fadeAlpha),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = (1.6f - 0.6f * phase).dp.toPx()),
+                    )
+                }
+                // Static anchor halo ring
                 drawCircle(
-                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.10f else 0.12f),
-                    radius = baseRadius,
+                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.11f else 0.13f),
+                    radius = minDim * 0.30f,
                     center = center,
-                    style = Stroke(width = 1.5.dp.toPx()),
+                    style = Stroke(width = 1.25.dp.toPx()),
                 )
-                drawCircle(
-                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.06f else 0.07f),
-                    radius = baseRadius * 1.38f,
-                    center = center,
-                    style = Stroke(width = 1.dp.toPx()),
+                // 3. Layered vertical contrast scrim so frequency text & badges stay razor-sharp
+                val scrimBottom = if (isDarkSurface) {
+                    Color.Black.copy(alpha = 0.28f)
+                } else {
+                    lightCardBase.copy(alpha = 0.35f)
+                }
+                val scrimTop = if (isDarkSurface) {
+                    Color.Black.copy(alpha = 0.12f)
+                } else {
+                    Color.Transparent
+                }
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to scrimTop,
+                            0.55f to Color.Transparent,
+                            1.0f to scrimBottom,
+                        ),
+                    ),
                 )
             }
             .border(

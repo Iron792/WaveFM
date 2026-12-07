@@ -6,25 +6,35 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironic7.wavefm.ui.WaveFmScreen
 import com.ironic7.wavefm.ui.WaveFmViewModel
 import com.ironic7.wavefm.ui.theme.AppThemeMode
 import com.ironic7.wavefm.ui.theme.WaveFmTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: WaveFmViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        // Hold native splash cleanly until initial DataStore theme preferences emit
+        splashScreen.setKeepOnScreenCondition {
+            !viewModel.isInitialStateReady.value
+        }
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         setContent {
-            val viewModel: WaveFmViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
             val systemDark = isSystemInDarkTheme()
@@ -58,6 +68,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 WaveFmScreen(
                     uiState = uiState,
+                    onSelectTab = viewModel::onSelectTab,
                     onToggleMode = viewModel::onToggleMode,
                     onModeSelected = viewModel::onModeSelected,
                     onFrequencyScrub = viewModel::onFrequencyScrub,
@@ -76,14 +87,13 @@ class MainActivity : ComponentActivity() {
                     onThemeModeSelected = viewModel::onThemeModeSelected,
                     onAmoledBlackToggled = viewModel::onAmoledBlackToggled,
                     onDynamicColorToggled = viewModel::onDynamicColorToggled,
-                    onOpenSettingsSheet = viewModel::onOpenSettingsSheet,
-                    onDismissSettingsSheet = viewModel::onDismissSettingsSheet,
-                    onOpenStationsSheet = viewModel::onOpenStationsSheet,
-                    onDismissStationsSheet = viewModel::onDismissStationsSheet,
                     onOpenSleepTimerSheet = viewModel::onOpenSleepTimerSheet,
                     onDismissSleepTimerSheet = viewModel::onDismissSleepTimerSheet,
                     onOpenStreamInfoSheet = viewModel::onOpenStreamInfoSheet,
                     onDismissStreamInfoSheet = viewModel::onDismissStreamInfoSheet,
+                    onOpenStatePickerSheet = viewModel::onOpenStatePickerSheet,
+                    onDismissStatePickerSheet = viewModel::onDismissStatePickerSheet,
+                    onSelectState = viewModel::onSelectState,
                     onSelectGenreFilter = viewModel::onSelectGenreFilter,
                     onSearchQueryChanged = viewModel::onSearchQueryChanged,
                     onRefreshStations = viewModel::onRefreshStations,

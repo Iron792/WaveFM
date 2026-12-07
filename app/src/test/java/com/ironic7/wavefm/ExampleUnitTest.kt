@@ -185,4 +185,56 @@ class ExampleUnitTest {
         assertFalse(IndianRadioApiClient.isSupportedAudioStream("mms://legacy.radio.in/stream", "WMA", false))
         assertFalse(IndianRadioApiClient.isSupportedAudioStream("https://example.com/playlist.pls", "MP3", false))
     }
+
+    @Test
+    fun `all 28 Indian States and 8 Union Territories are supported with normalized regional coverage`() {
+        assertEquals(28, com.ironic7.wavefm.data.IndianStates.states.size)
+        assertEquals(8, com.ironic7.wavefm.data.IndianStates.unionTerritories.size)
+        assertEquals(36, com.ironic7.wavefm.data.IndianStates.allRegionsSorted.size)
+
+        // Verify alias & city normalization maps cleanly to canonical Indian state names
+        assertEquals(
+            "Odisha",
+            com.ironic7.wavefm.data.IndianStates.normalizeIndianState("Orissa", "", "", ""),
+        )
+        assertEquals(
+            "Tamil Nadu",
+            com.ironic7.wavefm.data.IndianStates.normalizeIndianState("", "Hello FM Chennai", "", "tamil"),
+        )
+        assertEquals(
+            "Madhya Pradesh",
+            com.ironic7.wavefm.data.IndianStates.normalizeIndianState("MP", "Akashvani Bhopal", "", "hindi"),
+        )
+        assertEquals(
+            "Puducherry",
+            com.ironic7.wavefm.data.IndianStates.normalizeIndianState("Pondicherry", "", "", ""),
+        )
+        assertEquals(
+            "Delhi",
+            com.ironic7.wavefm.data.IndianStates.normalizeIndianState("New Delhi", "", "", ""),
+        )
+
+        // Verify every single one of the 28 States + 8 UTs has at least one playable station in the merged directory
+        val merged = StationRepository.stations
+        com.ironic7.wavefm.data.IndianStates.allRegionsSorted.forEach { region ->
+            assertTrue(
+                "Expected at least one station for region: $region",
+                merged.any { it.state.equals(region, ignoreCase = true) },
+            )
+        }
+
+        // Verify Regional subtitle formatting includes state cleanly
+        val regionalStation = RadioStation(
+            id = "test_regional_tn",
+            name = "Akashvani Chennai",
+            frequencyMhz = 101.4f,
+            streamUrl = "https://example.in/chennai.m3u8",
+            genre = StationRepository.GENRE_REGIONAL,
+            location = "Chennai, IN",
+            state = "Tamil Nadu",
+            bitrateLabel = "64 kbps HLS",
+            language = "Tamil",
+        )
+        assertEquals("Tamil • Chennai, Tamil Nadu", regionalStation.displaySubtitle)
+    }
 }
