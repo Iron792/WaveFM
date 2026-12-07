@@ -154,4 +154,14 @@
     <string name="settings_sleep_timer_off_desc">Tap to set a gentle fade-out timer</string>
     <string name="dialog_cancel">Cancel</string>
     <string name="cd_fast_scroller">Alphabetical fast scroller</string>
+
+    <!-- Quick Mute & Jump-to-Frequency Dialog -->
+    <string name="cd_mute_audio">Mute audio</string>
+    <string name="cd_unmute_audio">Unmute audio</string>
+    <string name="cd_jump_frequency">Tap to jump to frequency</string>
+    <string name="jump_freq_dialog_title">Jump to Frequency</string>
+    <string name="jump_freq_dialog_hint">87.5 – 108.0</string>
+    <string name="jump_freq_dialog_range">Enter an FM frequency between 87.5 and 108.0 MHz</string>
+    <string name="jump_freq_dialog_invalid">Frequency must be between 87.5 and 108.0 MHz</string>
+    <string name="jump_freq_dialog_tune">Tune</string>
 </resources>

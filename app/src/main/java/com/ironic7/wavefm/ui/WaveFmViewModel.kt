@@ -17,6 +17,7 @@ import com.ironic7.wavefm.model.ImmutableSet
 import com.ironic7.wavefm.model.RadioControllerState
 import com.ironic7.wavefm.model.RadioMode
 import com.ironic7.wavefm.model.RadioStation
+import com.ironic7.wavefm.ui.components.FastScrollSection
 import com.ironic7.wavefm.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +42,21 @@ enum class WaveFmTab {
     SETTINGS,
 }
 
+enum class StationGroupKind {
+    BHOPAL_LOCAL,
+    PINNED_FAVORITES,
+    ALL_INDIA,
+    REGIONAL_STATE,
+    MATCHING,
+}
+
+@Immutable
+data class StationGroupSection(
+    val id: String,
+    val kind: StationGroupKind,
+    val stations: ImmutableList<RadioStation>,
+)
+
 @Immutable
 data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
@@ -51,6 +67,8 @@ data class WaveFmUiState(
     val volumeFraction: Float = 0.7f,
     val sleepTimerRemainingSeconds: Int? = null,
     val filteredStations: ImmutableList<RadioStation> = ImmutableList(StationRepository.fallbackStations),
+    val stationGroups: ImmutableList<StationGroupSection> = ImmutableList(),
+    val fastScrollSections: ImmutableList<FastScrollSection> = ImmutableList(),
     val favoriteCount: Int = 0,
     val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
     val isCurrentFavorite: Boolean = false,
@@ -93,6 +111,8 @@ private data class DirectoryFilterQuery(
 
 private data class StationDirectorySnapshot(
     val filteredStations: ImmutableList<RadioStation>,
+    val stationGroups: ImmutableList<StationGroupSection>,
+    val fastScrollSections: ImmutableList<FastScrollSection>,
     val favoriteCount: Int,
     val favoriteStationIds: ImmutableSet<String>,
     val selectedRegion: String,
@@ -192,8 +212,19 @@ class WaveFmViewModel(
                 (station.isAmStation && trimmedQuery.equals("am", ignoreCase = true))
             genreMatches && queryMatches
         }
+        val precomputedGroups = buildStationGroups(
+            filtered = filtered,
+            favoriteIds = favIds,
+            selectedGenre = query.selectedGenre,
+            selectedRegion = selectedRegionValue,
+            searchQuery = trimmedQuery,
+        )
+        val precomputedFastScroll = buildFastScrollSections(precomputedGroups)
+
         StationDirectorySnapshot(
             filteredStations = ImmutableList(filtered),
+            stationGroups = ImmutableList(precomputedGroups),
+            fastScrollSections = ImmutableList(precomputedFastScroll),
             favoriteCount = favoriteCount,
             favoriteStationIds = ImmutableSet(favIds),
             selectedRegion = selectedRegionValue,
@@ -202,6 +233,14 @@ class WaveFmViewModel(
             isLoadingLive = isLoadingLive,
         )
     }.flowOn(Dispatchers.Default)
+
+    private val initialGroups = buildStationGroups(
+        filtered = StationRepository.stations,
+        favoriteIds = StationRepository.defaultFavoriteIds,
+        selectedGenre = null,
+        selectedRegion = StationRepository.selectedRegion.value,
+        searchQuery = "",
+    )
 
     val uiState: StateFlow<WaveFmUiState> = combine(
         radioController.state,
@@ -224,6 +263,8 @@ class WaveFmViewModel(
             radio = radioController.state.value,
             volumeFraction = volumeMonitor.volumeFraction.value,
             filteredStations = ImmutableList(StationRepository.stations),
+            stationGroups = ImmutableList(initialGroups),
+            fastScrollSections = ImmutableList(buildFastScrollSections(initialGroups)),
             favoriteCount = StationRepository.stations.count {
                 it.id in StationRepository.defaultFavoriteIds
             },
@@ -563,6 +604,8 @@ class WaveFmViewModel(
             volumeFraction = volumeFraction,
             sleepTimerRemainingSeconds = utility.sleepTimerRemainingSeconds,
             filteredStations = directory.filteredStations,
+            stationGroups = directory.stationGroups,
+            fastScrollSections = directory.fastScrollSections,
             favoriteCount = directory.favoriteCount,
             favoriteStationIds = directory.favoriteStationIds,
             isCurrentFavorite = isCurrentFavorite,
@@ -576,6 +619,105 @@ class WaveFmViewModel(
             stateStationCounts = directory.stateStationCounts,
             searchQuery = utility.searchQuery,
         )
+    }
+
+    private fun buildStationGroups(
+        filtered: List<RadioStation>,
+        favoriteIds: Set<String>,
+        selectedGenre: String?,
+        selectedRegion: String,
+        searchQuery: String,
+    ): List<StationGroupSection> {
+        if (filtered.isEmpty()) return emptyList()
+
+        val isSpecificRegion = selectedRegion != IndianStates.ALL_STATES
+        val isUnfilteredAll = selectedGenre == null && searchQuery.isEmpty()
+
+        return if (isSpecificRegion) {
+            if (isUnfilteredAll) {
+                val favorites = filtered.filter { it.id in favoriteIds }
+                val favIdSet = favorites.mapTo(HashSet()) { it.id }
+                val regionalRest = filtered
+                    .filter { it.id !in favIdSet }
+                    .sortedBy { it.name.lowercase(Locale.US) }
+                buildList {
+                    if (favorites.isNotEmpty()) {
+                        add(StationGroupSection("pinned_favorites", StationGroupKind.PINNED_FAVORITES, ImmutableList(favorites)))
+                    }
+                    if (regionalRest.isNotEmpty()) {
+                        add(StationGroupSection("filtered", StationGroupKind.REGIONAL_STATE, ImmutableList(regionalRest)))
+                    }
+                }
+            } else {
+                val sorted = filtered.sortedBy { it.name.lowercase(Locale.US) }
+                val kind = if (selectedGenre == StationRepository.GENRE_REGIONAL && searchQuery.isEmpty()) {
+                    StationGroupKind.REGIONAL_STATE
+                } else {
+                    StationGroupKind.MATCHING
+                }
+                listOf(StationGroupSection("filtered", kind, ImmutableList(sorted)))
+            }
+        } else if (isUnfilteredAll) {
+            val bhopal = filtered.filter { it.location.contains("Bhopal", ignoreCase = true) }
+            val bhopalIds = bhopal.mapTo(HashSet()) { it.id }
+            val favorites = filtered.filter { it.id !in bhopalIds && it.id in favoriteIds }
+            val usedIds = HashSet<String>(bhopalIds.size + favorites.size).apply {
+                addAll(bhopalIds)
+                favorites.forEach { add(it.id) }
+            }
+            val allIndia = filtered
+                .filter { it.id !in usedIds }
+                .sortedBy { it.name.lowercase(Locale.US) }
+
+            buildList {
+                if (bhopal.isNotEmpty()) {
+                    add(StationGroupSection("bhopal_local", StationGroupKind.BHOPAL_LOCAL, ImmutableList(bhopal)))
+                }
+                if (favorites.isNotEmpty()) {
+                    add(StationGroupSection("pinned_favorites", StationGroupKind.PINNED_FAVORITES, ImmutableList(favorites)))
+                }
+                if (allIndia.isNotEmpty()) {
+                    add(StationGroupSection("all_india", StationGroupKind.ALL_INDIA, ImmutableList(allIndia)))
+                }
+            }
+        } else {
+            val sorted = filtered.sortedBy { it.name.lowercase(Locale.US) }
+            listOf(StationGroupSection("filtered", StationGroupKind.MATCHING, ImmutableList(sorted)))
+        }
+    }
+
+    private fun buildFastScrollSections(
+        groups: List<StationGroupSection>,
+    ): List<FastScrollSection> {
+        if (groups.isEmpty()) return emptyList()
+        val sections = ArrayList<FastScrollSection>(28)
+        val seenLetters = HashSet<String>()
+        var itemIndex = 0
+        groups.forEach { group ->
+            if (group.id == "bhopal_local") {
+                sections += FastScrollSection(letter = "B", listIndex = itemIndex)
+            } else if (group.id == "pinned_favorites") {
+                sections += FastScrollSection(letter = "★", listIndex = itemIndex)
+            }
+            itemIndex += 1 // Section header
+            if (group.id == "all_india" || group.id == "filtered") {
+                group.stations.items.forEach { station ->
+                    val firstChar = station.name.trim().firstOrNull { it.isLetterOrDigit() }
+                    val letter = when {
+                        firstChar == null -> "#"
+                        firstChar.isDigit() -> "#"
+                        else -> firstChar.uppercaseChar().toString()
+                    }
+                    if (seenLetters.add(letter)) {
+                        sections += FastScrollSection(letter = letter, listIndex = itemIndex)
+                    }
+                    itemIndex += 1
+                }
+            } else {
+                itemIndex += group.stations.items.size
+            }
+        }
+        return sections
     }
 
     companion object {

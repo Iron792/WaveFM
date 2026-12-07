@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,7 @@ import com.ironic7.wavefm.model.RadioMode
 import com.ironic7.wavefm.model.RadioStation
 import com.ironic7.wavefm.ui.components.HeroTunerCard
 import com.ironic7.wavefm.ui.components.InlineVolumeSlider
+import com.ironic7.wavefm.ui.components.JumpToFrequencyDialog
 import com.ironic7.wavefm.ui.components.SleekFrequencySlider
 import com.ironic7.wavefm.ui.components.SleepTimerBottomSheet
 import com.ironic7.wavefm.ui.components.StatePickerBottomSheet
@@ -141,7 +144,11 @@ fun WaveFmScreen(
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val stationsListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var showJumpFrequencyDialog by rememberSaveable { mutableStateOf(false) }
 
     // Return to primary Tuner tab on system Back press when browsing Stations or Settings
     BackHandler(enabled = uiState.activeTab != WaveFmTab.TUNER) {
@@ -215,20 +222,18 @@ fun WaveFmScreen(
     val surfaceBase = if (isDarkSurface) {
         if (uiState.amoledBlack) Color.Black else MaterialTheme.colorScheme.background
     } else {
-        MaterialTheme.colorScheme.surface
+        Color(0xFFFAFAFA)
     }
 
-    val useDynamicLightAccent = !isDarkSurface &&
-        uiState.dynamicColor &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val targetAccent = when {
-        isDarkSurface -> palette.accentColor
-        useDynamicLightAccent -> MaterialTheme.colorScheme.primary
-        else -> palette.lightAccentColor
+    // Dynamic station-colored accent in BOTH Dark/AMOLED and Light modes
+    val targetAccent = if (isDarkSurface) {
+        palette.accentColor
+    } else {
+        palette.lightAccentColor
     }
     val activeAccent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 420),
+        animationSpec = tween(durationMillis = 350),
         label = "screenAccent",
     )
 
@@ -240,7 +245,7 @@ fun WaveFmScreen(
     // Deferred Draw-phase color state: ambient backdrop animates at 120/144Hz without recomposing Scaffold
     val animatedAmbientTopState = animateColorAsState(
         targetValue = targetTopAmbient,
-        animationSpec = tween(durationMillis = 480),
+        animationSpec = tween(durationMillis = 350),
         label = "ambientTop",
     )
 
@@ -253,7 +258,7 @@ fun WaveFmScreen(
                 val midColor = if (isDarkSurface) {
                     topColor.copy(alpha = 0.22f).compositeOver(surfaceBase)
                 } else {
-                    topColor.copy(alpha = 0.26f).compositeOver(surfaceBase)
+                    topColor.copy(alpha = 0.35f).compositeOver(surfaceBase)
                 }
                 drawRect(
                     brush = Brush.verticalGradient(
@@ -268,7 +273,7 @@ fun WaveFmScreen(
                             arrayOf(
                                 0.0f to topColor,
                                 0.28f to midColor,
-                                0.50f to surfaceBase,
+                                0.52f to surfaceBase,
                                 1.0f to surfaceBase,
                             )
                         },
@@ -289,75 +294,79 @@ fun WaveFmScreen(
                 )
             },
         ) { _ ->
-            AnimatedContent(
-                targetState = uiState.activeTab,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "wavefm_tab_content",
-                modifier = Modifier.fillMaxSize(),
-            ) { tab ->
-                when (tab) {
-                    WaveFmTab.TUNER -> {
-                        TunerTabContent(
-                            uiState = uiState,
-                            palette = palette,
-                            activeAccent = activeAccent,
-                            isDarkSurface = isDarkSurface,
-                            onSwitchToOnline = onSwitchToOnline,
-                            onToggleMode = onToggleMode,
-                            onFrequencyScrub = onFrequencyScrub,
-                            onFrequencyCommit = onFrequencyCommit,
-                            onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
-                            onPreviousOrSeekDown = onPreviousOrSeekDown,
-                            onNextOrSeekUp = onNextOrSeekUp,
-                            onShuffleStation = onShuffleStation,
-                            onToggleCurrentFavorite = onToggleCurrentFavorite,
-                            onVolumeChanged = onVolumeChanged,
-                            onRetryStream = onRetryStream,
-                            onOpenSleepTimer = onOpenSleepTimerSheet,
-                            onOpenStreamInfo = onOpenStreamInfoSheet,
-                        )
-                    }
+            // Instant, zero-lag tab switching with preserved scroll & screen state
+            Box(modifier = Modifier.fillMaxSize()) {
+                saveableStateHolder.SaveableStateProvider(key = uiState.activeTab) {
+                    when (uiState.activeTab) {
+                        WaveFmTab.TUNER -> {
+                            TunerTabContent(
+                                uiState = uiState,
+                                palette = palette,
+                                activeAccent = activeAccent,
+                                isDarkSurface = isDarkSurface,
+                                onSwitchToOnline = onSwitchToOnline,
+                                onToggleMode = onToggleMode,
+                                onFrequencyScrub = onFrequencyScrub,
+                                onFrequencyCommit = onFrequencyCommit,
+                                onOpenJumpFrequency = { showJumpFrequencyDialog = true },
+                                onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
+                                onPreviousOrSeekDown = onPreviousOrSeekDown,
+                                onNextOrSeekUp = onNextOrSeekUp,
+                                onShuffleStation = onShuffleStation,
+                                onToggleCurrentFavorite = onToggleCurrentFavorite,
+                                onVolumeChanged = onVolumeChanged,
+                                onRetryStream = onRetryStream,
+                                onOpenSleepTimer = onOpenSleepTimerSheet,
+                                onOpenStreamInfo = onOpenStreamInfoSheet,
+                            )
+                        }
 
-                    WaveFmTab.STATIONS -> {
-                        StationsScreen(
-                            stations = uiState.filteredStations,
-                            currentStationId = radio.currentStation?.id,
-                            favoriteStationIds = uiState.favoriteStationIds,
-                            favoriteCount = uiState.favoriteCount,
-                            selectedGenre = uiState.selectedGenreFilter,
-                            selectedState = uiState.selectedState,
-                            searchQuery = uiState.searchQuery,
-                            isLoadingStations = uiState.isLoadingStations,
-                            accentColor = activeAccent,
-                            onSelectGenre = onSelectGenreFilter,
-                            onOpenStatePicker = onOpenStatePickerSheet,
-                            onSearchQueryChanged = onSearchQueryChanged,
-                            onRefreshStations = onRefreshStations,
-                            onSelectStationAndOpenTuner = onSelectStationAndOpenTuner,
-                            onQuickSwipeTune = onSelectStation,
-                            onToggleFavorite = onToggleStationFavorite,
-                        )
-                    }
+                        WaveFmTab.STATIONS -> {
+                            StationsScreen(
+                                stationGroups = uiState.stationGroups,
+                                fastScrollSections = uiState.fastScrollSections,
+                                totalStationCount = uiState.filteredStations.items.size,
+                                currentStationId = radio.currentStation?.id,
+                                favoriteStationIds = uiState.favoriteStationIds,
+                                favoriteCount = uiState.favoriteCount,
+                                selectedGenre = uiState.selectedGenreFilter,
+                                selectedState = uiState.selectedState,
+                                searchQuery = uiState.searchQuery,
+                                isLoadingStations = uiState.isLoadingStations,
+                                accentColor = activeAccent,
+                                isDarkSurface = isDarkSurface,
+                                onSelectGenre = onSelectGenreFilter,
+                                onOpenStatePicker = onOpenStatePickerSheet,
+                                onSearchQueryChanged = onSearchQueryChanged,
+                                onRefreshStations = onRefreshStations,
+                                onSelectStationAndOpenTuner = onSelectStationAndOpenTuner,
+                                onQuickSwipeTune = onSelectStation,
+                                onToggleFavorite = onToggleStationFavorite,
+                                listState = stationsListState,
+                            )
+                        }
 
-                    WaveFmTab.SETTINGS -> {
-                        SettingsScreen(
-                            themeMode = uiState.themeMode,
-                            amoledBlack = uiState.amoledBlack,
-                            dynamicColor = uiState.dynamicColor,
-                            selectedState = uiState.selectedState,
-                            volumeFraction = uiState.volumeFraction,
-                            formattedSleepTimer = uiState.formattedSleepTimer,
-                            accentColor = activeAccent,
-                            isDarkSurface = isDarkSurface,
-                            offlineStatus = radio.offlineStatus,
-                            onThemeModeSelected = onThemeModeSelected,
-                            onAmoledBlackToggled = onAmoledBlackToggled,
-                            onDynamicColorToggled = onDynamicColorToggled,
-                            onOpenStatePicker = onOpenStatePickerSheet,
-                            onVolumeChanged = onVolumeChanged,
-                            onOpenSleepTimer = onOpenSleepTimerSheet,
-                            onAddCustomStream = onAddCustomStreamAndTune,
-                        )
+                        WaveFmTab.SETTINGS -> {
+                            SettingsScreen(
+                                themeMode = uiState.themeMode,
+                                amoledBlack = uiState.amoledBlack,
+                                dynamicColor = uiState.dynamicColor,
+                                selectedState = uiState.selectedState,
+                                volumeFraction = uiState.volumeFraction,
+                                formattedSleepTimer = uiState.formattedSleepTimer,
+                                accentColor = activeAccent,
+                                isDarkSurface = isDarkSurface,
+                                offlineStatus = radio.offlineStatus,
+                                onThemeModeSelected = onThemeModeSelected,
+                                onAmoledBlackToggled = onAmoledBlackToggled,
+                                onDynamicColorToggled = onDynamicColorToggled,
+                                onOpenStatePicker = onOpenStatePickerSheet,
+                                onVolumeChanged = onVolumeChanged,
+                                onOpenSleepTimer = onOpenSleepTimerSheet,
+                                onAddCustomStream = onAddCustomStreamAndTune,
+                                listState = settingsListState,
+                            )
+                        }
                     }
                 }
             }
@@ -366,6 +375,7 @@ fun WaveFmScreen(
         // Telegram-style Floating Dock Navigation Bar overlay so lists scroll cleanly underneath
         FloatingDockNavigationBar(
             activeTab = uiState.activeTab,
+            accentColor = activeAccent,
             isDarkSurface = isDarkSurface,
             amoledBlack = uiState.amoledBlack,
             onSelectTab = onSelectTab,
@@ -373,6 +383,18 @@ fun WaveFmScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
+        )
+    }
+
+    if (showJumpFrequencyDialog) {
+        JumpToFrequencyDialog(
+            initialFrequencyMhz = radio.frequencyMhz,
+            accentColor = activeAccent,
+            onJumpToFrequency = { freq ->
+                showJumpFrequencyDialog = false
+                onFrequencyCommit(freq)
+            },
+            onDismiss = { showJumpFrequencyDialog = false },
         )
     }
 
@@ -410,18 +432,23 @@ fun WaveFmScreen(
 @Composable
 private fun FloatingDockNavigationBar(
     activeTab: WaveFmTab,
+    accentColor: Color,
     isDarkSurface: Boolean,
     amoledBlack: Boolean,
     onSelectTab: (WaveFmTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dockContainerColor = if (isDarkSurface && amoledBlack) {
-        Color(0xFF121216).copy(alpha = 0.94f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+    val dockContainerColor = when {
+        isDarkSurface && amoledBlack -> Color(0xFF121216).copy(alpha = 0.94f)
+        isDarkSurface -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+        else -> Color.White.copy(alpha = 0.94f)
     }
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val shadowElevation = if (isDarkSurface) 0.dp else 3.dp
+    val borderColor = if (isDarkSurface) {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    } else {
+        accentColor.copy(alpha = 0.22f)
+    }
+    val shadowElevation = if (isDarkSurface) 0.dp else 4.dp
 
     Surface(
         modifier = modifier
@@ -446,6 +473,8 @@ private fun FloatingDockNavigationBar(
                 selected = activeTab == WaveFmTab.TUNER,
                 icon = WaveFmIcons.RadioAntenna,
                 label = stringResource(R.string.nav_tuner),
+                accentColor = accentColor,
+                isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.TUNER) },
                 testTag = "nav_tab_tuner",
             )
@@ -453,6 +482,8 @@ private fun FloatingDockNavigationBar(
                 selected = activeTab == WaveFmTab.STATIONS,
                 icon = WaveFmIcons.StationList,
                 label = stringResource(R.string.nav_stations),
+                accentColor = accentColor,
+                isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.STATIONS) },
                 testTag = "nav_tab_stations",
             )
@@ -460,6 +491,8 @@ private fun FloatingDockNavigationBar(
                 selected = activeTab == WaveFmTab.SETTINGS,
                 icon = WaveFmIcons.TuneSliders,
                 label = stringResource(R.string.nav_settings),
+                accentColor = accentColor,
+                isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.SETTINGS) },
                 testTag = "nav_tab_settings",
             )
@@ -472,26 +505,28 @@ private fun FloatingDockTabItem(
     selected: Boolean,
     icon: ImageVector,
     label: String,
+    accentColor: Color,
+    isDarkSurface: Boolean,
     onClick: () -> Unit,
     testTag: String,
 ) {
     val view = LocalView.current
     val pillColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
+            accentColor.copy(alpha = if (isDarkSurface) 0.22f else 0.16f)
         } else {
             Color.Transparent
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 220),
         label = "dockTabPill",
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            accentColor
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 220),
         label = "dockTabContent",
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -549,6 +584,7 @@ private fun TunerTabContent(
     onToggleMode: () -> Unit,
     onFrequencyScrub: (Float) -> Unit,
     onFrequencyCommit: (Float) -> Unit,
+    onOpenJumpFrequency: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPreviousOrSeekDown: () -> Unit,
     onNextOrSeekUp: () -> Unit,
@@ -606,6 +642,7 @@ private fun TunerTabContent(
                 isDarkSurface = isDarkSurface,
                 onSwitchToOnline = onSwitchToOnline,
                 onRetryStream = onRetryStream,
+                onFrequencyClick = onOpenJumpFrequency,
                 modifier = cardModifier,
             )
 
@@ -832,6 +869,7 @@ private fun PlayerTransportRow(
     onNextOrSeekUp: () -> Unit,
     onShuffleStation: () -> Unit,
 ) {
+    val view = LocalView.current
     val primaryIconTint = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
     val secondaryIconTint = if (isDarkSurface) {
         Color.White.copy(alpha = 0.72f)
@@ -858,7 +896,10 @@ private fun PlayerTransportRow(
     ) {
         // 1. Online / Offline mode icon
         FilledTonalIconButton(
-            onClick = onToggleMode,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onToggleMode()
+            },
             shape = CircleShape,
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = if (mode == RadioMode.OFFLINE) {
@@ -885,7 +926,10 @@ private fun PlayerTransportRow(
 
         // 2. Previous Station / Seek Down
         IconButton(
-            onClick = onPreviousOrSeekDown,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onPreviousOrSeekDown()
+            },
             modifier = Modifier
                 .size(48.dp)
                 .testTag("previous_seek_down_button"),
@@ -902,7 +946,10 @@ private fun PlayerTransportRow(
 
         // 3. Circular Play/Pause Button (64.dp, CircleShape, high-contrast accent fill)
         FilledIconButton(
-            onClick = onTogglePlayPause,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onTogglePlayPause()
+            },
             shape = CircleShape,
             interactionSource = playInteractionSource,
             colors = IconButtonDefaults.filledIconButtonColors(
@@ -945,7 +992,10 @@ private fun PlayerTransportRow(
 
         // 4. Next Station / Seek Up
         IconButton(
-            onClick = onNextOrSeekUp,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onNextOrSeekUp()
+            },
             modifier = Modifier
                 .size(48.dp)
                 .testTag("next_seek_up_button"),
@@ -962,7 +1012,10 @@ private fun PlayerTransportRow(
 
         // 5. Shuffle Station
         IconButton(
-            onClick = onShuffleStation,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onShuffleStation()
+            },
             modifier = Modifier
                 .size(48.dp)
                 .testTag("shuffle_station_button"),
@@ -987,6 +1040,7 @@ private fun CompactTunerUtilityRow(
     onToggleFavorite: () -> Unit,
     onOpenSleepTimer: () -> Unit,
 ) {
+    val view = LocalView.current
     val idleTint = if (isDarkSurface) {
         Color.White.copy(alpha = 0.68f)
     } else {
@@ -1002,7 +1056,10 @@ private fun CompactTunerUtilityRow(
     ) {
         // 1. Stream Info
         IconButton(
-            onClick = onOpenStreamInfo,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onOpenStreamInfo()
+            },
             modifier = Modifier
                 .size(40.dp)
                 .testTag("utility_stream_info_button"),
@@ -1017,7 +1074,10 @@ private fun CompactTunerUtilityRow(
 
         // 2. Favorite Toggle
         IconButton(
-            onClick = onToggleFavorite,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onToggleFavorite()
+            },
             modifier = Modifier
                 .size(40.dp)
                 .testTag("favorite_toggle_button"),
@@ -1034,7 +1094,10 @@ private fun CompactTunerUtilityRow(
 
         // 3. Sleep Timer
         IconButton(
-            onClick = onOpenSleepTimer,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onOpenSleepTimer()
+            },
             modifier = Modifier
                 .size(40.dp)
                 .testTag("utility_sleep_timer_button"),

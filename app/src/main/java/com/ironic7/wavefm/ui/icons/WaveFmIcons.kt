@@ -169,6 +169,36 @@ object WaveFmIcons {
         }.build()
     }
 
+    val VolumeMute: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "VolumeMute",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 9f)
+                verticalLineTo(15f)
+                horizontalLineTo(7f)
+                lineTo(12f, 20f)
+                verticalLineTo(4f)
+                lineTo(7f, 9f)
+                close()
+            }
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(16f, 9.5f)
+                lineTo(21f, 14.5f)
+                moveTo(21f, 9.5f)
+                lineTo(16f, 14.5f)
+            }
+        }.build()
+    }
+
     val BedtimeMoon: ImageVector by lazy {
         ImageVector.Builder(
             name = "BedtimeMoon",

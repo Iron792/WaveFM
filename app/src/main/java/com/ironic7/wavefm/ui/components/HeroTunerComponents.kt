@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,22 +30,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,11 +68,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,9 +106,11 @@ fun HeroTunerCard(
     isDarkSurface: Boolean,
     onSwitchToOnline: () -> Unit,
     onRetryStream: () -> Unit,
+    onFrequencyClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val lightCardBase = MaterialTheme.colorScheme.surfaceContainerLow
+    val view = LocalView.current
+    val lightCardBase = Color.White
     val targetCardTop = if (isDarkSurface) {
         palette.cardTopColor
     } else {
@@ -102,22 +119,22 @@ fun HeroTunerCard(
     val targetCardBottom = if (isDarkSurface) {
         palette.cardBottomColor
     } else {
-        lightCardBase
+        activeAccent.copy(alpha = 0.04f).compositeOver(lightCardBase)
     }
 
     val animatedCardTopState = animateColorAsState(
         targetValue = targetCardTop,
-        animationSpec = tween(420),
+        animationSpec = tween(350),
         label = "heroCardTop",
     )
     val animatedCardBottomState = animateColorAsState(
         targetValue = targetCardBottom,
-        animationSpec = tween(420),
+        animationSpec = tween(350),
         label = "heroCardBottom",
     )
     val animatedAccent by animateColorAsState(
         targetValue = activeAccent,
-        animationSpec = tween(420),
+        animationSpec = tween(350),
         label = "heroAccent",
     )
 
@@ -281,7 +298,8 @@ fun HeroTunerCard(
                 }
             }
 
-            // Centerpiece: crisp tabular frequency readout
+            // Centerpiece: crisp tabular frequency readout (tap to open jump-to-frequency dialog)
+            val jumpFreqCd = stringResource(R.string.cd_jump_frequency)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -289,7 +307,18 @@ fun HeroTunerCard(
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.testTag("frequency_readout"),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .semantics { contentDescription = jumpFreqCd }
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onFrequencyClick()
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .testTag("frequency_readout"),
                 ) {
                     Text(
                         text = radio.formattedFrequency,
@@ -644,41 +673,60 @@ fun SleekFrequencySlider(
             valueRange = FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ,
             thumb = {
                 Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .background(thumbColor, CircleShape)
-                        .border(2.dp, accentColor.copy(alpha = if (enabled) 0.40f else 0.16f), CircleShape),
-                )
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .background(thumbColor, CircleShape)
+                            .border(
+                                width = 2.dp,
+                                color = if (isDarkSurface) {
+                                    accentColor.copy(alpha = if (enabled) 0.50f else 0.16f)
+                                } else {
+                                    Color.White.copy(alpha = if (enabled) 0.90f else 0.45f)
+                                },
+                                shape = CircleShape,
+                            ),
+                    )
+                }
             },
             track = { sliderState ->
                 val fraction = ((sliderState.value - sliderState.valueRange.start) /
                     (sliderState.valueRange.endInclusive - sliderState.valueRange.start))
                     .coerceIn(0f, 1f)
-                Canvas(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp),
+                        .height(20.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val trackHeight = 3.dp.toPx()
-                    val y = (size.height - trackHeight) / 2f
-                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                    drawRoundRect(
-                        color = inactiveTrackColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width, trackHeight),
-                        cornerRadius = radius,
-                    )
-                    drawRoundRect(
-                        color = activeTrackColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width * fraction, trackHeight),
-                        cornerRadius = radius,
-                    )
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    ) {
+                        val trackHeight = 4.dp.toPx()
+                        val y = (size.height - trackHeight) / 2f
+                        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                        drawRoundRect(
+                            color = inactiveTrackColor,
+                            topLeft = Offset(0f, y),
+                            size = Size(size.width, trackHeight),
+                            cornerRadius = radius,
+                        )
+                        drawRoundRect(
+                            color = activeTrackColor,
+                            topLeft = Offset(0f, y),
+                            size = Size(size.width * fraction, trackHeight),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
                 .testTag("frequency_slider"),
         )
 
@@ -722,13 +770,23 @@ fun InlineVolumeSlider(
     onVolumeChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
+    var lastNonZeroVolume by rememberSaveable { mutableFloatStateOf(0.7f) }
+    val isMuted = volumeFraction <= 0.01f
+
+    LaunchedEffect(volumeFraction) {
+        if (volumeFraction > 0.01f) {
+            lastNonZeroVolume = volumeFraction
+        }
+    }
+
     val iconColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.58f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val activeTrackColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.85f)
+        Color.White.copy(alpha = 0.88f)
     } else {
         accentColor
     }
@@ -744,16 +802,27 @@ fun InlineVolumeSlider(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // Left speaker icon toggles quick Mute / Unmute (restoring prior volume on second tap)
         IconButton(
-            onClick = { onVolumeChanged((volumeFraction - 0.1f).coerceIn(0f, 1f)) },
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (isMuted) {
+                    onVolumeChanged(lastNonZeroVolume.coerceIn(0.2f, 1f))
+                } else {
+                    lastNonZeroVolume = volumeFraction
+                    onVolumeChanged(0f)
+                }
+            },
             modifier = Modifier
                 .size(48.dp)
-                .testTag("volume_down_button"),
+                .testTag("volume_mute_toggle_button"),
         ) {
             Icon(
-                imageVector = WaveFmIcons.VolumeDown,
-                contentDescription = stringResource(R.string.cd_volume_down),
-                tint = iconColor,
+                imageVector = if (isMuted) WaveFmIcons.VolumeMute else WaveFmIcons.VolumeDown,
+                contentDescription = stringResource(
+                    if (isMuted) R.string.cd_unmute_audio else R.string.cd_mute_audio
+                ),
+                tint = if (isMuted) accentColor else iconColor,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -764,44 +833,67 @@ fun InlineVolumeSlider(
             valueRange = 0f..1f,
             thumb = {
                 Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(activeTrackColor, CircleShape),
-                )
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .background(activeTrackColor, CircleShape)
+                            .border(
+                                width = 1.5.dp,
+                                color = if (isDarkSurface) {
+                                    Color.Black.copy(alpha = 0.25f)
+                                } else {
+                                    Color.White.copy(alpha = 0.85f)
+                                },
+                                shape = CircleShape,
+                            ),
+                    )
+                }
             },
             track = { sliderState ->
                 val fraction = sliderState.value.coerceIn(0f, 1f)
-                Canvas(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp),
+                        .height(20.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val trackHeight = 3.dp.toPx()
-                    val y = (size.height - trackHeight) / 2f
-                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                    drawRoundRect(
-                        color = inactiveTrackColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width, trackHeight),
-                        cornerRadius = radius,
-                    )
-                    drawRoundRect(
-                        color = activeTrackColor,
-                        topLeft = Offset(0f, y),
-                        size = Size(size.width * fraction, trackHeight),
-                        cornerRadius = radius,
-                    )
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    ) {
+                        val trackHeight = 4.dp.toPx()
+                        val y = (size.height - trackHeight) / 2f
+                        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                        drawRoundRect(
+                            color = inactiveTrackColor,
+                            topLeft = Offset(0f, y),
+                            size = Size(size.width, trackHeight),
+                            cornerRadius = radius,
+                        )
+                        drawRoundRect(
+                            color = activeTrackColor,
+                            topLeft = Offset(0f, y),
+                            size = Size(size.width * fraction, trackHeight),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
             },
             modifier = Modifier
                 .weight(1f)
-                .height(32.dp)
                 .semantics { contentDescription = volumeSliderCd }
                 .testTag("volume_slider"),
         )
 
         IconButton(
-            onClick = { onVolumeChanged((volumeFraction + 0.1f).coerceIn(0f, 1f)) },
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onVolumeChanged((volumeFraction + 0.1f).coerceIn(0f, 1f))
+            },
             modifier = Modifier
                 .size(48.dp)
                 .testTag("volume_up_button"),
@@ -814,4 +906,156 @@ fun InlineVolumeSlider(
             )
         }
     }
+}
+
+@Composable
+fun JumpToFrequencyDialog(
+    initialFrequencyMhz: Float,
+    accentColor: Color,
+    onJumpToFrequency: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var inputText by remember(initialFrequencyMhz) {
+        mutableStateOf(FmBandConfig.formatFrequency(initialFrequencyMhz))
+    }
+    val parsedFreq = inputText.trim().toFloatOrNull()
+    val isValid = parsedFreq != null &&
+        parsedFreq in FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ
+    val showError = inputText.isNotBlank() && !isValid
+    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val quickPresets = remember { listOf(92.7f, 93.5f, 94.3f, 98.3f, 103.5f) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = stringResource(R.string.jump_freq_dialog_title),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.jump_freq_dialog_range),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { raw ->
+                        if (raw.length <= 6 && raw.all { it.isDigit() || it == '.' }) {
+                            inputText = raw
+                        }
+                    },
+                    singleLine = true,
+                    isError = showError,
+                    placeholder = { Text(stringResource(R.string.jump_freq_dialog_hint)) },
+                    suffix = {
+                        Text(
+                            text = stringResource(R.string.unit_mhz),
+                            style = FrequencyMonoLabelStyle,
+                            color = accentColor,
+                        )
+                    },
+                    supportingText = if (showError) {
+                        {
+                            Text(
+                                text = stringResource(R.string.jump_freq_dialog_invalid),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (isValid && parsedFreq != null) {
+                                onJumpToFrequency(FmBandConfig.snapFrequency(parsedFreq))
+                            }
+                        },
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    textStyle = FrequencyDisplayStyle.copy(fontSize = 24.sp, lineHeight = 28.sp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("jump_frequency_input"),
+                )
+
+                // Quick popular FM presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    quickPresets.forEach { preset ->
+                        val label = FmBandConfig.formatFrequency(preset)
+                        val isSelected = parsedFreq != null && abs(parsedFreq - preset) < 0.05f
+                        Surface(
+                            onClick = { inputText = label },
+                            shape = CircleShape,
+                            color = if (isSelected) {
+                                accentColor.copy(alpha = 0.20f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) accentColor else Color.Transparent,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                                    color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("jump_frequency_cancel_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.dialog_cancel),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            FilledTonalButton(
+                onClick = {
+                    if (isValid && parsedFreq != null) {
+                        onJumpToFrequency(FmBandConfig.snapFrequency(parsedFreq))
+                    }
+                },
+                enabled = isValid,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accentColor,
+                    contentColor = onAccentColor,
+                ),
+                modifier = Modifier.testTag("jump_frequency_confirm_button"),
+            ) {
+                Text(text = stringResource(R.string.jump_freq_dialog_tune))
+            }
+        },
+    )
 }

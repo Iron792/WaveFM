@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -49,13 +50,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,6 +69,8 @@ import com.ironic7.wavefm.data.StationRepository
 import com.ironic7.wavefm.model.ImmutableList
 import com.ironic7.wavefm.model.ImmutableSet
 import com.ironic7.wavefm.model.RadioStation
+import com.ironic7.wavefm.ui.StationGroupKind
+import com.ironic7.wavefm.ui.StationGroupSection
 import com.ironic7.wavefm.ui.components.FastScrollSection
 import com.ironic7.wavefm.ui.components.StateSelectorBar
 import com.ironic7.wavefm.ui.components.SwipeToTuneStationCard
@@ -75,16 +78,11 @@ import com.ironic7.wavefm.ui.components.TeardropFastScroller
 import com.ironic7.wavefm.ui.components.groupedCardShape
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
 
-@Immutable
-private data class StationGroup(
-    val id: String,
-    val title: String,
-    val stations: List<RadioStation>,
-)
-
 @Composable
 fun StationsScreen(
-    stations: ImmutableList<RadioStation>,
+    stationGroups: ImmutableList<StationGroupSection>,
+    fastScrollSections: ImmutableList<FastScrollSection>,
+    totalStationCount: Int,
     currentStationId: String?,
     favoriteStationIds: ImmutableSet<String>,
     favoriteCount: Int,
@@ -93,6 +91,7 @@ fun StationsScreen(
     searchQuery: String,
     isLoadingStations: Boolean,
     accentColor: Color,
+    isDarkSurface: Boolean,
     onSelectGenre: (String?) -> Unit,
     onOpenStatePicker: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
@@ -101,8 +100,8 @@ fun StationsScreen(
     onQuickSwipeTune: (RadioStation) -> Unit,
     onToggleFavorite: (String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
-    val listState = rememberLazyListState()
     val chipShape = remember { RoundedCornerShape(8.dp) }
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = accentColor.copy(alpha = 0.20f),
@@ -117,111 +116,9 @@ fun StationsScreen(
     val favoritesSectionTitle = stringResource(R.string.section_pinned_favorites)
     val allIndiaSectionTitle = stringResource(R.string.section_all_india)
     val regionalStateTitle = stringResource(R.string.section_regional_state, selectedState)
-    val matchingTitle = stringResource(R.string.section_matching_stations, stations.items.size)
+    val matchingTitle = stringResource(R.string.section_matching_stations, totalStationCount)
 
-    // Group stations cleanly for Material 3 Expressive grouped cards & A-Z fast scrolling
-    val stationGroups = remember(
-        stations.items,
-        favoriteStationIds.items,
-        selectedGenre,
-        selectedState,
-        searchQuery,
-        bhopalSectionTitle,
-        favoritesSectionTitle,
-        allIndiaSectionTitle,
-        regionalStateTitle,
-        matchingTitle,
-    ) {
-        val list = stations.items
-        if (list.isEmpty()) return@remember emptyList()
-
-        val isSpecificRegion = selectedState != IndianStates.ALL_STATES
-        val isUnfilteredAll = selectedGenre == null && searchQuery.isBlank()
-
-        if (isSpecificRegion) {
-            if (isUnfilteredAll) {
-                val favorites = list.filter { it.id in favoriteStationIds }
-                val favIds = favorites.mapTo(HashSet()) { it.id }
-                val regionalRest = list
-                    .filter { it.id !in favIds }
-                    .sortedBy { it.name.lowercase() }
-                buildList {
-                    if (favorites.isNotEmpty()) {
-                        add(StationGroup("pinned_favorites", favoritesSectionTitle, favorites))
-                    }
-                    if (regionalRest.isNotEmpty()) {
-                        add(StationGroup("filtered", regionalStateTitle, regionalRest))
-                    }
-                }
-            } else {
-                val sorted = list.sortedBy { it.name.lowercase() }
-                val title = if (selectedGenre == StationRepository.GENRE_REGIONAL && searchQuery.isBlank()) {
-                    regionalStateTitle
-                } else {
-                    matchingTitle
-                }
-                listOf(StationGroup("filtered", title, sorted))
-            }
-        } else if (isUnfilteredAll) {
-            val bhopal = list.filter { it.location.contains("Bhopal", ignoreCase = true) }
-            val bhopalIds = bhopal.mapTo(HashSet()) { it.id }
-            val favorites = list.filter { it.id !in bhopalIds && it.id in favoriteStationIds }
-            val usedIds = HashSet<String>(bhopalIds.size + favorites.size).apply {
-                addAll(bhopalIds)
-                favorites.forEach { add(it.id) }
-            }
-            val allIndia = list
-                .filter { it.id !in usedIds }
-                .sortedBy { it.name.lowercase() }
-
-            buildList {
-                if (bhopal.isNotEmpty()) {
-                    add(StationGroup("bhopal_local", bhopalSectionTitle, bhopal))
-                }
-                if (favorites.isNotEmpty()) {
-                    add(StationGroup("pinned_favorites", favoritesSectionTitle, favorites))
-                }
-                if (allIndia.isNotEmpty()) {
-                    add(StationGroup("all_india", allIndiaSectionTitle, allIndia))
-                }
-            }
-        } else {
-            val sorted = list.sortedBy { it.name.lowercase() }
-            listOf(StationGroup("filtered", matchingTitle, sorted))
-        }
-    }
-
-    // Build A-Z sections for the TeardropFastScroller
-    val fastScrollSections = remember(stationGroups) {
-        val sections = mutableListOf<FastScrollSection>()
-        val seenLetters = HashSet<String>()
-        var itemIndex = 0
-        stationGroups.forEach { group ->
-            if (group.id == "bhopal_local") {
-                sections += FastScrollSection(letter = "B", listIndex = itemIndex)
-            } else if (group.id == "pinned_favorites") {
-                sections += FastScrollSection(letter = "★", listIndex = itemIndex)
-            }
-            itemIndex += 1 // Section header
-            if (group.id == "all_india" || group.id == "filtered") {
-                group.stations.forEach { station ->
-                    val firstChar = station.name.trim().firstOrNull { it.isLetterOrDigit() }
-                    val letter = when {
-                        firstChar == null -> "#"
-                        firstChar.isDigit() -> "#"
-                        else -> firstChar.uppercaseChar().toString()
-                    }
-                    if (seenLetters.add(letter)) {
-                        sections += FastScrollSection(letter = letter, listIndex = itemIndex)
-                    }
-                    itemIndex += 1
-                }
-            } else {
-                itemIndex += group.stations.size
-            }
-        }
-        sections
-    }
+    val groups = stationGroups.items
 
     Box(
         modifier = modifier
@@ -438,7 +335,7 @@ fun StationsScreen(
             ) {
                 StateSelectorBar(
                     selectedState = selectedState,
-                    stationCount = stations.items.size,
+                    stationCount = totalStationCount,
                     accentColor = accentColor,
                     onClick = onOpenStatePicker,
                 )
@@ -452,7 +349,7 @@ fun StationsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
 
-            if (stationGroups.isEmpty()) {
+            if (groups.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -497,13 +394,20 @@ fun StationsScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        stationGroups.forEachIndexed { groupIdx, group ->
+                        groups.forEachIndexed { groupIdx, group ->
+                            val groupTitle = when (group.kind) {
+                                StationGroupKind.BHOPAL_LOCAL -> bhopalSectionTitle
+                                StationGroupKind.PINNED_FAVORITES -> favoritesSectionTitle
+                                StationGroupKind.ALL_INDIA -> allIndiaSectionTitle
+                                StationGroupKind.REGIONAL_STATE -> regionalStateTitle
+                                StationGroupKind.MATCHING -> matchingTitle
+                            }
                             item(
                                 key = "header_${group.id}",
                                 contentType = "section_header",
                             ) {
                                 Text(
-                                    text = group.title,
+                                    text = groupTitle,
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
@@ -516,12 +420,13 @@ fun StationsScreen(
                                 )
                             }
 
+                            val groupStations = group.stations.items
                             itemsIndexed(
-                                items = group.stations,
+                                items = groupStations,
                                 key = { _, station -> "${group.id}_${station.id}" },
                                 contentType = { _, _ -> "station_card" },
                             ) { index, station ->
-                                val shape = groupedCardShape(index, group.stations.size)
+                                val shape = groupedCardShape(index, groupStations.size)
                                 val isCurrent = station.id == currentStationId
                                 val isFavorite = station.id in favoriteStationIds
                                 val onCardClick = remember(station.id, onSelectStationAndOpenTuner) {
@@ -540,6 +445,7 @@ fun StationsScreen(
                                     isFavorite = isFavorite,
                                     shape = shape,
                                     accentColor = accentColor,
+                                    isDarkSurface = isDarkSurface,
                                     onClick = onCardClick,
                                     onSwipeTune = onCardSwipe,
                                     onToggleFavorite = onCardFavorite,
@@ -549,7 +455,7 @@ fun StationsScreen(
                     }
 
                     TeardropFastScroller(
-                        sections = fastScrollSections,
+                        sections = fastScrollSections.items,
                         listState = listState,
                         accentColor = accentColor,
                         modifier = Modifier
@@ -569,30 +475,31 @@ private fun GroupedStationCard(
     isFavorite: Boolean,
     shape: RoundedCornerShape,
     accentColor: Color,
+    isDarkSurface: Boolean,
     onClick: () -> Unit,
     onSwipeTune: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val activeBase = if (isDarkSurface) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        Color.White
+    }
     val cardColor = if (isCurrent) {
-        MaterialTheme.colorScheme.primaryContainer
+        accentColor.copy(alpha = if (isDarkSurface) 0.20f else 0.14f).compositeOver(activeBase)
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
-    val titleColor = if (isCurrent) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
+    val titleColor = MaterialTheme.colorScheme.onSurface
     val subtitleColor = if (isCurrent) {
-        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val heartTint = when {
-        isFavorite && isCurrent -> MaterialTheme.colorScheme.primary
         isFavorite -> accentColor
-        isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        isCurrent -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
