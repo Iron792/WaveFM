@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -36,22 +37,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -60,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -677,18 +678,16 @@ private fun TunerTabContent(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // 5. Unified 5-Button Playback Row (Mode | Prev | 64dp Circular Play/Pause | Next | Shuffle)
+            // 5. Material 3 Expressive 3-Button Playback Row (Prev | 136x60dp Morphing Pill | Next)
             PlayerTransportRow(
                 mode = radio.mode,
                 isPlaying = radio.isPlaying,
                 isBuffering = radio.isBuffering,
                 accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
-                onToggleMode = onToggleMode,
                 onPreviousOrSeekDown = onPreviousOrSeekDown,
                 onTogglePlayPause = onTogglePlayPause,
                 onNextOrSeekUp = onNextOrSeekUp,
-                onShuffleStation = onShuffleStation,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -723,15 +722,19 @@ private fun TunerTabContent(
                     .testTag("audio_quality_badge"),
             )
 
-            // 8. Minimal Icon-Only Utility Row (Info, Favorite, Sleep Timer) above Floating Dock
+            // 8. Compact 5-Icon Utility Row (Online/Offline | Info | Favorite | Timer | Shuffle)
             CompactTunerUtilityRow(
+                mode = radio.mode,
+                isStreamInfoOpen = uiState.showStreamInfoSheet,
                 isFavorite = uiState.isCurrentFavorite,
                 isSleepTimerActive = uiState.isSleepTimerActive,
                 accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
+                onToggleMode = onToggleMode,
                 onOpenStreamInfo = onOpenStreamInfo,
                 onToggleFavorite = onToggleCurrentFavorite,
                 onOpenSleepTimer = onOpenSleepTimer,
+                onShuffleStation = onShuffleStation,
             )
         }
     }
@@ -863,68 +866,40 @@ private fun PlayerTransportRow(
     isBuffering: Boolean,
     accentColor: Color,
     isDarkSurface: Boolean,
-    onToggleMode: () -> Unit,
     onPreviousOrSeekDown: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextOrSeekUp: () -> Unit,
-    onShuffleStation: () -> Unit,
 ) {
     val view = LocalView.current
     val primaryIconTint = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
-    val secondaryIconTint = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.72f)
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
     val playContentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
 
     val playInteractionSource = remember { MutableInteractionSource() }
     val isPlayPressed by playInteractionSource.collectIsPressedAsState()
     val playScaleState = animateFloatAsState(
-        targetValue = if (isPlayPressed) 0.91f else 1f,
+        targetValue = if (isPlayPressed) 0.94f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "playButtonScale",
     )
+    val pillCornerRadius by animateDpAsState(
+        targetValue = if (isPlaying || isBuffering) 20.dp else 30.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "playPillCorner",
+    )
+    val pillShape = RoundedCornerShape(pillCornerRadius)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 1. Online / Offline mode icon
-        FilledTonalIconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onToggleMode()
-            },
-            shape = CircleShape,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = if (mode == RadioMode.OFFLINE) {
-                    accentColor.copy(alpha = 0.22f)
-                } else {
-                    Color.Transparent
-                },
-                contentColor = if (mode == RadioMode.OFFLINE) accentColor else secondaryIconTint,
-            ),
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("mode_toggle_button"),
-        ) {
-            Icon(
-                imageVector = if (mode == RadioMode.ONLINE) {
-                    WaveFmIcons.StreamWaves
-                } else {
-                    WaveFmIcons.Headphones
-                },
-                contentDescription = stringResource(R.string.cd_toggle_mode),
-                modifier = Modifier.size(22.dp),
-            )
-        }
-
-        // 2. Previous Station / Seek Down
+        // 1. Previous Station / Seek Down
         IconButton(
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -940,57 +915,70 @@ private fun PlayerTransportRow(
                     if (mode == RadioMode.ONLINE) R.string.cd_previous_station else R.string.cd_seek_down
                 ),
                 tint = primaryIconTint,
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(26.dp),
             )
         }
 
-        // 3. Circular Play/Pause Button (64.dp, CircleShape, high-contrast accent fill)
-        FilledIconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onTogglePlayPause()
-            },
-            shape = CircleShape,
-            interactionSource = playInteractionSource,
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = accentColor,
-                contentColor = playContentColor,
-            ),
+        // 2. Material 3 Expressive Morphing Stadium/Pill Play/Pause Button (136.dp x 60.dp)
+        Surface(
             modifier = Modifier
-                .size(64.dp)
+                .width(136.dp)
+                .height(60.dp)
                 .graphicsLayer {
                     val s = playScaleState.value
                     scaleX = s
                     scaleY = s
                 }
+                .clip(pillShape)
+                .clickable(
+                    interactionSource = playInteractionSource,
+                    indication = ripple(bounded = true),
+                    role = Role.Button,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onTogglePlayPause()
+                    },
+                )
                 .testTag("play_pause_button"),
+            shape = pillShape,
+            color = accentColor,
+            contentColor = playContentColor,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
         ) {
-            AnimatedContent(
-                targetState = Pair(isBuffering, isPlaying),
-                transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
-                label = "play_icon",
-            ) { (buffering, playing) ->
-                when {
-                    buffering -> CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        color = playContentColor,
-                        strokeWidth = 2.6.dp,
-                    )
-                    playing -> Icon(
-                        imageVector = WaveFmIcons.Pause,
-                        contentDescription = stringResource(R.string.cd_pause),
-                        modifier = Modifier.size(30.dp),
-                    )
-                    else -> Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_play),
-                        modifier = Modifier.size(34.dp),
-                    )
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedContent(
+                    targetState = Pair(isBuffering, isPlaying),
+                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+                    label = "play_icon",
+                ) { (buffering, playing) ->
+                    when {
+                        buffering -> CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = playContentColor,
+                            strokeWidth = 2.6.dp,
+                        )
+                        playing -> Icon(
+                            imageVector = WaveFmIcons.Pause,
+                            contentDescription = stringResource(R.string.cd_pause),
+                            tint = playContentColor,
+                            modifier = Modifier.size(30.dp),
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = stringResource(R.string.cd_play),
+                            tint = playContentColor,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
                 }
             }
         }
 
-        // 4. Next Station / Seek Up
+        // 3. Next Station / Seek Up
         IconButton(
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1006,25 +994,7 @@ private fun PlayerTransportRow(
                     if (mode == RadioMode.ONLINE) R.string.cd_next_station else R.string.cd_seek_up
                 ),
                 tint = primaryIconTint,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-
-        // 5. Shuffle Station
-        IconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onShuffleStation()
-            },
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("shuffle_station_button"),
-        ) {
-            Icon(
-                imageVector = WaveFmIcons.Shuffle,
-                contentDescription = stringResource(R.string.cd_shuffle_station),
-                tint = secondaryIconTint,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(26.dp),
             )
         }
     }
@@ -1032,13 +1002,105 @@ private fun PlayerTransportRow(
 
 @Composable
 private fun CompactTunerUtilityRow(
+    mode: RadioMode,
+    isStreamInfoOpen: Boolean,
     isFavorite: Boolean,
     isSleepTimerActive: Boolean,
     accentColor: Color,
     isDarkSurface: Boolean,
+    onToggleMode: () -> Unit,
     onOpenStreamInfo: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onShuffleStation: () -> Unit,
+) {
+    var shufflePulse by remember { mutableStateOf(false) }
+    LaunchedEffect(shufflePulse) {
+        if (shufflePulse) {
+            delay(420L)
+            shufflePulse = false
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .testTag("bottom_utility_bar"),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 1. Online / Offline FM Mode
+        CompactUtilityIconButton(
+            icon = if (mode == RadioMode.ONLINE) WaveFmIcons.StreamWaves else WaveFmIcons.Headphones,
+            contentDescription = stringResource(R.string.cd_toggle_mode),
+            isActive = mode == RadioMode.OFFLINE,
+            accentColor = accentColor,
+            isDarkSurface = isDarkSurface,
+            onClick = onToggleMode,
+            testTag = "mode_toggle_button",
+        )
+
+        // 2. Stream Info
+        CompactUtilityIconButton(
+            icon = WaveFmIcons.InfoCircle,
+            contentDescription = stringResource(R.string.cd_stream_info),
+            isActive = isStreamInfoOpen,
+            accentColor = accentColor,
+            isDarkSurface = isDarkSurface,
+            onClick = onOpenStreamInfo,
+            testTag = "utility_stream_info_button",
+        )
+
+        // 3. Favorite Toggle
+        CompactUtilityIconButton(
+            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            contentDescription = stringResource(
+                if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
+            ),
+            isActive = isFavorite,
+            accentColor = accentColor,
+            isDarkSurface = isDarkSurface,
+            onClick = onToggleFavorite,
+            testTag = "favorite_toggle_button",
+        )
+
+        // 4. Sleep Timer
+        CompactUtilityIconButton(
+            icon = WaveFmIcons.BedtimeMoon,
+            contentDescription = stringResource(R.string.cd_sleep_timer),
+            isActive = isSleepTimerActive,
+            accentColor = accentColor,
+            isDarkSurface = isDarkSurface,
+            onClick = onOpenSleepTimer,
+            testTag = "utility_sleep_timer_button",
+        )
+
+        // 5. Shuffle Station
+        CompactUtilityIconButton(
+            icon = WaveFmIcons.Shuffle,
+            contentDescription = stringResource(R.string.cd_shuffle_station),
+            isActive = shufflePulse,
+            accentColor = accentColor,
+            isDarkSurface = isDarkSurface,
+            onClick = {
+                shufflePulse = true
+                onShuffleStation()
+            },
+            testTag = "shuffle_station_button",
+        )
+    }
+}
+
+@Composable
+private fun CompactUtilityIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    isActive: Boolean,
+    accentColor: Color,
+    isDarkSurface: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
 ) {
     val view = LocalView.current
     val idleTint = if (isDarkSurface) {
@@ -1046,68 +1108,38 @@ private fun CompactTunerUtilityRow(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val containerColor by animateColorAsState(
+        targetValue = if (isActive) accentColor.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 200),
+        label = "utilityChipBg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isActive) accentColor else idleTint,
+        animationSpec = tween(durationMillis = 200),
+        label = "utilityChipTint",
+    )
+    val chipShape = remember { RoundedCornerShape(12.dp) }
 
-    Row(
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("bottom_utility_bar"),
-        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+            .size(42.dp)
+            .clip(chipShape)
+            .background(containerColor)
+            .clickable(
+                role = Role.Button,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onClick()
+                },
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
     ) {
-        // 1. Stream Info
-        IconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onOpenStreamInfo()
-            },
-            modifier = Modifier
-                .size(40.dp)
-                .testTag("utility_stream_info_button"),
-        ) {
-            Icon(
-                imageVector = WaveFmIcons.InfoCircle,
-                contentDescription = stringResource(R.string.cd_stream_info),
-                tint = idleTint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-
-        // 2. Favorite Toggle
-        IconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onToggleFavorite()
-            },
-            modifier = Modifier
-                .size(40.dp)
-                .testTag("favorite_toggle_button"),
-        ) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                contentDescription = stringResource(
-                    if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add
-                ),
-                tint = if (isFavorite) accentColor else idleTint,
-                modifier = Modifier.size(21.dp),
-            )
-        }
-
-        // 3. Sleep Timer
-        IconButton(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onOpenSleepTimer()
-            },
-            modifier = Modifier
-                .size(40.dp)
-                .testTag("utility_sleep_timer_button"),
-        ) {
-            Icon(
-                imageVector = WaveFmIcons.BedtimeMoon,
-                contentDescription = stringResource(R.string.cd_sleep_timer),
-                tint = if (isSleepTimerActive) accentColor else idleTint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
