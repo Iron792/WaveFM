@@ -972,7 +972,7 @@ fun JumpToFrequencyDialog(
                     ),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            if (isValid && parsedFreq != null) {
+                            if (isValid) {
                                 onJumpToFrequency(FmBandConfig.snapFrequency(parsedFreq))
                             }
                         },
@@ -1042,7 +1042,7 @@ fun JumpToFrequencyDialog(
         confirmButton = {
             FilledTonalButton(
                 onClick = {
-                    if (isValid && parsedFreq != null) {
+                    if (isValid) {
                         onJumpToFrequency(FmBandConfig.snapFrequency(parsedFreq))
                     }
                 },

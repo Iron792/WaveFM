@@ -101,7 +101,7 @@ fun StationsScreen(
     selectedState: String,
     searchQuery: String,
     isLoadingStations: Boolean,
-    loadingStateName: String? = null,
+    loadingStateName: String?,
     accentColor: Color,
     isDarkSurface: Boolean,
     onSelectGenre: (String?) -> Unit,

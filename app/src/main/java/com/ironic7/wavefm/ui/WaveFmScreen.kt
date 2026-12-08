@@ -293,9 +293,13 @@ fun WaveFmScreen(
                         .padding(bottom = 88.dp),
                 )
             },
-        ) { _ ->
+        ) { innerPadding ->
             // Instant, zero-lag tab switching with preserved scroll & screen state
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
                 saveableStateHolder.SaveableStateProvider(key = uiState.activeTab) {
                     when (uiState.activeTab) {
                         WaveFmTab.TUNER -> {

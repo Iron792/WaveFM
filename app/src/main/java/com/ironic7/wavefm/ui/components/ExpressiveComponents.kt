@@ -1,5 +1,6 @@
 package com.ironic7.wavefm.ui.components
 
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -400,7 +401,12 @@ fun SwipeToTuneStationCard(
                         onDragEnd = {
                             val shouldTune = offsetX.value >= thresholdPx
                             if (shouldTune) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                val confirmHaptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    HapticFeedbackConstants.CONFIRM
+                                } else {
+                                    HapticFeedbackConstants.LONG_PRESS
+                                }
+                                view.performHapticFeedback(confirmHaptic)
                                 onSwipeTune()
                             }
                             scope.launch {
@@ -562,18 +568,24 @@ fun TeardropFastScroller(
             contentAlignment = Alignment.TopEnd,
         ) {
             val pillHeight = 40.dp
-            val thumbTravel = (containerHeight - pillHeight).coerceAtLeast(0.dp)
-            val isScrolling = listState.isScrollInProgress
-            val displayFraction = if (isDragging) {
-                dragFraction
-            } else {
-                val total = listState.layoutInfo.totalItemsCount.coerceAtLeast(1)
-                (listState.firstVisibleItemIndex.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            val thumbTravelPx = with(LocalDensity.current) {
+                (containerHeight - pillHeight).coerceAtLeast(0.dp).toPx()
+            }
+            val isScrolling by remember(listState) {
+                derivedStateOf { listState.isScrollInProgress }
             }
             Box(
                 modifier = Modifier
                     .padding(end = 3.dp)
-                    .offset(y = thumbTravel * displayFraction)
+                    .offset {
+                        val fraction = if (isDragging) {
+                            dragFraction
+                        } else {
+                            val total = listState.layoutInfo.totalItemsCount.coerceAtLeast(1)
+                            (listState.firstVisibleItemIndex.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        }
+                        IntOffset(x = 0, y = (thumbTravelPx * fraction).roundToInt())
+                    }
                     .width(if (isDragging) 5.dp else 4.dp)
                     .height(pillHeight)
                     .clip(CircleShape)

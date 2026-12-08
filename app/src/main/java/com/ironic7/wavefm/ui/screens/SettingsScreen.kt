@@ -87,7 +87,7 @@ fun SettingsScreen(
     accentColor: Color,
     isDarkSurface: Boolean,
     offlineStatus: OfflineHardwareStatus,
-    isValidatingCustomStream: Boolean = false,
+    isValidatingCustomStream: Boolean,
     onThemeModeSelected: (AppThemeMode) -> Unit,
     onAmoledBlackToggled: (Boolean) -> Unit,
     onDynamicColorToggled: (Boolean) -> Unit,
@@ -135,7 +135,7 @@ fun SettingsScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
