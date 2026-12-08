@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -168,10 +167,10 @@ fun MorphingPlayPausePill(
                 label = "morph_play_icon",
             ) { (buffering, playing) ->
                 when {
-                    buffering -> CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
+                    buffering -> WaveFmLoader(
+                        size = 28.dp,
                         color = contentColor,
-                        strokeWidth = 2.8.dp,
+                        contentDescription = stringResource(R.string.status_buffering),
                     )
                     playing -> Icon(
                         imageVector = WaveFmIcons.Pause,

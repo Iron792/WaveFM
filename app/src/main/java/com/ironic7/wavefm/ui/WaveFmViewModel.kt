@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 enum class WaveFmTab {
@@ -73,6 +75,8 @@ data class WaveFmUiState(
     val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
     val isCurrentFavorite: Boolean = false,
     val isLoadingStations: Boolean = false,
+    val loadingStateName: String? = null,
+    val isValidatingCustomStream: Boolean = false,
     val showSleepTimerSheet: Boolean = false,
     val showStreamInfoSheet: Boolean = false,
     val showStatePickerSheet: Boolean = false,
@@ -101,6 +105,7 @@ private data class UtilityUiState(
     val showStatePickerSheet: Boolean = false,
     val selectedGenreFilter: String? = null,
     val searchQuery: String = "",
+    val isValidatingCustomStream: Boolean = false,
 )
 
 private data class DirectoryFilterQuery(
@@ -119,6 +124,7 @@ private data class StationDirectorySnapshot(
     val regionalAllStatesCount: Int,
     val stateStationCounts: ImmutableMap<String, Int>,
     val isLoadingLive: Boolean,
+    val loadingRegionName: String?,
 )
 
 class WaveFmViewModel(
@@ -156,9 +162,10 @@ class WaveFmViewModel(
     private val directorySnapshotFlow = combine(
         StationRepository.stationsFlow,
         StationRepository.isLoadingLive,
+        StationRepository.loadingRegionName,
         favoriteIdsFlow,
         directoryFilterQueryFlow,
-    ) { allStations, isLoadingLive, favIds, query ->
+    ) { allStations, isLoadingLive, loadingRegionName, favIds, query ->
         val selectedRegionValue = query.selectedState
         val isSpecificRegion = selectedRegionValue != IndianStates.ALL_STATES
 
@@ -231,6 +238,7 @@ class WaveFmViewModel(
             regionalAllStatesCount = regionalAllStatesCount,
             stateStationCounts = ImmutableMap(stateCounts),
             isLoadingLive = isLoadingLive,
+            loadingRegionName = loadingRegionName,
         )
     }.flowOn(Dispatchers.Default)
 
@@ -424,24 +432,61 @@ class WaveFmViewModel(
         }
     }
 
-    fun onAddCustomStream(name: String, url: String): Boolean {
+    fun onAddCustomStream(
+        name: String,
+        url: String,
+        onAdded: () -> Unit = {},
+    ) {
+        if (utilityState.value.isValidatingCustomStream) return
         val cleanName = name.trim()
         val trimmedUrl = url.trim()
         if (cleanName.isBlank() || !isValidStreamUrl(trimmedUrl)) {
-            return false
+            return
         }
+        utilityState.update { it.copy(isValidatingCustomStream = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val added = StationRepository.addCustomStation(
-                context = getApplication(),
-                name = cleanName,
-                streamUrl = trimmedUrl,
-            )
-            withContext(Dispatchers.Main.immediate) {
-                radioController.selectStation(added, autoPlay = true)
-                persistCurrentSession()
+            val startedAtMs = System.currentTimeMillis()
+            try {
+                // Lightweight non-blocking connection probe (gracefully hands off to Media3 even if server rejects Range/HEAD)
+                probeCustomStreamUrl(trimmedUrl)
+                val elapsed = System.currentTimeMillis() - startedAtMs
+                if (elapsed < 280L) {
+                    delay(280L - elapsed)
+                }
+                val added = StationRepository.addCustomStation(
+                    context = getApplication(),
+                    name = cleanName,
+                    streamUrl = trimmedUrl,
+                )
+                withContext(Dispatchers.Main.immediate) {
+                    radioController.selectStation(added, autoPlay = true)
+                    persistCurrentSession()
+                    onAdded()
+                }
+            } finally {
+                utilityState.update { it.copy(isValidatingCustomStream = false) }
             }
         }
-        return true
+    }
+
+    private fun probeCustomStreamUrl(streamUrl: String) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(streamUrl).openConnection() as? HttpURLConnection)?.apply {
+                requestMethod = "GET"
+                connectTimeout = 2_000
+                readTimeout = 1_500
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "WaveFM/1.0")
+                setRequestProperty("Range", "bytes=0-0")
+            }
+            connection?.connect()
+            connection?.responseCode
+        } catch (_: Throwable) {
+            // Let Media3 ExoPlayer handle specialized Icecast/HLS handshakes directly
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     fun onSelectStation(station: RadioStation) {
@@ -610,6 +655,8 @@ class WaveFmViewModel(
             favoriteStationIds = directory.favoriteStationIds,
             isCurrentFavorite = isCurrentFavorite,
             isLoadingStations = directory.isLoadingLive,
+            loadingStateName = directory.loadingRegionName,
+            isValidatingCustomStream = utility.isValidatingCustomStream,
             showSleepTimerSheet = utility.showSleepTimerSheet,
             showStreamInfoSheet = utility.showStreamInfoSheet,
             showStatePickerSheet = utility.showStatePickerSheet,

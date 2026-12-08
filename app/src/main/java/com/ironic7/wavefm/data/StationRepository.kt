@@ -312,6 +312,9 @@ object StationRepository {
     private val _isLoadingLive = MutableStateFlow(false)
     val isLoadingLive: StateFlow<Boolean> = _isLoadingLive.asStateFlow()
 
+    private val _loadingRegionName = MutableStateFlow<String?>(null)
+    val loadingRegionName: StateFlow<String?> = _loadingRegionName.asStateFlow()
+
     val stations: List<RadioStation>
         get() = _stationsFlow.value
 
@@ -502,6 +505,7 @@ object StationRepository {
             return@withContext
         }
 
+        _loadingRegionName.value = stateName
         _isLoadingLive.value = true
         try {
             val stateStations = IndianRadioApiClient.fetchStationsForState(stateName)
@@ -526,6 +530,7 @@ object StationRepository {
                 }
             }
         } finally {
+            _loadingRegionName.value = null
             _isLoadingLive.value = false
         }
     }

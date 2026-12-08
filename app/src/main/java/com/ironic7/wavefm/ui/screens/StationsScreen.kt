@@ -1,10 +1,13 @@
 package com.ironic7.wavefm.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -41,14 +44,18 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -75,9 +82,13 @@ import com.ironic7.wavefm.ui.components.FastScrollSection
 import com.ironic7.wavefm.ui.components.StateSelectorBar
 import com.ironic7.wavefm.ui.components.SwipeToTuneStationCard
 import com.ironic7.wavefm.ui.components.TeardropFastScroller
+import com.ironic7.wavefm.ui.components.WaveFmContainedLoader
+import com.ironic7.wavefm.ui.components.WaveFmLoader
 import com.ironic7.wavefm.ui.components.groupedCardShape
+import com.ironic7.wavefm.ui.components.waveFmLoaderContainerColor
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StationsScreen(
     stationGroups: ImmutableList<StationGroupSection>,
@@ -90,6 +101,7 @@ fun StationsScreen(
     selectedState: String,
     searchQuery: String,
     isLoadingStations: Boolean,
+    loadingStateName: String? = null,
     accentColor: Color,
     isDarkSurface: Boolean,
     onSelectGenre: (String?) -> Unit,
@@ -202,29 +214,32 @@ fun StationsScreen(
                             .size(40.dp)
                             .testTag("refresh_stations_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.cd_refresh_stations),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        AnimatedContent(
+                            targetState = isLoadingStations,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                            label = "search_refresh_loader",
+                        ) { refreshing ->
+                            if (refreshing) {
+                                WaveFmLoader(
+                                    size = 22.dp,
+                                    color = accentColor,
+                                    contentDescription = stringResource(R.string.cd_loading),
+                                    modifier = Modifier.testTag("search_bar_loading_indicator"),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.cd_refresh_stations),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            if (isLoadingStations) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 6.dp)
-                        .height(2.dp)
-                        .testTag("directory_loading_indicator"),
-                    color = accentColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                )
-            } else {
-                Spacer(modifier = Modifier.height(6.dp))
-            }
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Horizontal Filter Chips (8.dp rounded corners)
             LazyRow(
@@ -349,38 +364,84 @@ fun StationsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
 
-            if (groups.isEmpty()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shadowElevation = 0.dp,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val pullToRefreshState = rememberPullToRefreshState()
+            val loaderContainerColor = waveFmLoaderContainerColor(accentColor, isDarkSurface)
+            val loadingStatusLabel = when {
+                !loadingStateName.isNullOrBlank() -> stringResource(
+                    R.string.loading_state_stations,
+                    loadingStateName,
+                )
+                selectedState != IndianStates.ALL_STATES -> stringResource(
+                    R.string.loading_state_stations,
+                    selectedState,
+                )
+                else -> stringResource(R.string.loading_india_directory)
+            }
+            val isPullToRefreshActive = isLoadingStations && groups.isNotEmpty() && loadingStateName == null
+
+            PullToRefreshBox(
+                isRefreshing = isPullToRefreshActive,
+                onRefresh = onRefreshStations,
+                state = pullToRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.LoadingIndicator(
+                        state = pullToRefreshState,
+                        isRefreshing = isPullToRefreshActive,
+                        containerColor = loaderContainerColor,
+                        color = accentColor,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .testTag("stations_pull_to_refresh_indicator"),
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                if (groups.isEmpty() && isLoadingStations) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 88.dp + navBarBottom),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = stringResource(R.string.empty_search_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.empty_search_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        WaveFmContainedLoader(
+                            accentColor = accentColor,
+                            isDarkSurface = isDarkSurface,
+                            size = 48.dp,
+                            label = loadingStatusLabel,
+                            modifier = Modifier
+                                .padding(horizontal = 32.dp)
+                                .testTag("directory_loading_indicator"),
                         )
                     }
-                }
-            } else {
-                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
+                } else if (groups.isEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shadowElevation = 0.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.empty_search_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.empty_search_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -462,6 +523,33 @@ fun StationsScreen(
                             .align(Alignment.CenterEnd)
                             .padding(bottom = 88.dp + navBarBottom),
                     )
+
+                    // Centered Expressive ContainedLoadingIndicator overlay during on-demand state fetches
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isLoadingStations && !loadingStateName.isNullOrBlank(),
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(160)),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(bottom = 88.dp + navBarBottom),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.24f)),
+                            shadowElevation = 0.dp,
+                        ) {
+                            WaveFmContainedLoader(
+                                accentColor = accentColor,
+                                isDarkSurface = isDarkSurface,
+                                size = 48.dp,
+                                label = loadingStatusLabel,
+                                modifier = Modifier
+                                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                                    .testTag("directory_loading_indicator"),
+                            )
+                        }
+                    }
                 }
             }
         }

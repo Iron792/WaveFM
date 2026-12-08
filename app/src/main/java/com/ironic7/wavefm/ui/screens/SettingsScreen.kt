@@ -1,6 +1,11 @@
 package com.ironic7.wavefm.ui.screens
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +68,7 @@ import com.ironic7.wavefm.R
 import com.ironic7.wavefm.model.OfflineHardwareStatus
 import com.ironic7.wavefm.ui.WaveFmViewModel
 import com.ironic7.wavefm.ui.components.InlineVolumeSlider
+import com.ironic7.wavefm.ui.components.WaveFmLoader
 import com.ironic7.wavefm.ui.components.groupedCardShape
 import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.theme.AppThemeMode
@@ -81,13 +87,14 @@ fun SettingsScreen(
     accentColor: Color,
     isDarkSurface: Boolean,
     offlineStatus: OfflineHardwareStatus,
+    isValidatingCustomStream: Boolean = false,
     onThemeModeSelected: (AppThemeMode) -> Unit,
     onAmoledBlackToggled: (Boolean) -> Unit,
     onDynamicColorToggled: (Boolean) -> Unit,
     onOpenStatePicker: () -> Unit,
     onVolumeChanged: (Float) -> Unit,
     onOpenSleepTimer: () -> Unit,
-    onAddCustomStream: (String, String) -> Boolean,
+    onAddCustomStream: (String, String, () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
 ) {
@@ -333,6 +340,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = customName,
                                 onValueChange = { customName = it },
+                                enabled = !isValidatingCustomStream,
                                 singleLine = true,
                                 placeholder = {
                                     Text(
@@ -358,6 +366,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = customUrl,
                                 onValueChange = { customUrl = it },
+                                enabled = !isValidatingCustomStream,
                                 singleLine = true,
                                 isError = showInlineUrlError,
                                 placeholder = {
@@ -391,28 +400,61 @@ fun SettingsScreen(
 
                             FilledTonalButton(
                                 onClick = {
-                                    if (onAddCustomStream(customName, customUrl)) {
+                                    onAddCustomStream(customName, customUrl) {
                                         customName = ""
                                         customUrl = ""
                                     }
                                 },
-                                enabled = canSubmitStream,
+                                enabled = canSubmitStream && !isValidatingCustomStream,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = accentColor,
                                     contentColor = onAccentColor,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    disabledContainerColor = if (isValidatingCustomStream) {
+                                        accentColor.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    disabledContentColor = if (isValidatingCustomStream) {
+                                        onAccentColor
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
                                 ),
                                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .align(Alignment.End)
+                                    .heightIn(min = 42.dp)
                                     .testTag("custom_stream_submit_button"),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.custom_stream_add_play),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
+                                AnimatedContent(
+                                    targetState = isValidatingCustomStream,
+                                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+                                    label = "custom_stream_submit_content",
+                                ) { validating ->
+                                    if (validating) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            WaveFmLoader(
+                                                size = 20.dp,
+                                                color = onAccentColor,
+                                                contentDescription = stringResource(R.string.custom_stream_validating),
+                                                modifier = Modifier.testTag("custom_stream_validating_loader"),
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.custom_stream_validating),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.custom_stream_add_play),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

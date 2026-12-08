@@ -49,7 +49,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -104,6 +103,7 @@ import com.ironic7.wavefm.ui.components.SleekFrequencySlider
 import com.ironic7.wavefm.ui.components.SleepTimerBottomSheet
 import com.ironic7.wavefm.ui.components.StatePickerBottomSheet
 import com.ironic7.wavefm.ui.components.StreamInfoBottomSheet
+import com.ironic7.wavefm.ui.components.WaveFmLoader
 import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.screens.SettingsScreen
 import com.ironic7.wavefm.ui.screens.StationsScreen
@@ -124,7 +124,7 @@ fun WaveFmScreen(
     onShuffleStation: () -> Unit,
     onVolumeChanged: (Float) -> Unit,
     onSetSleepTimer: (Int) -> Unit,
-    onAddCustomStream: (String, String) -> Boolean,
+    onAddCustomStream: (String, String, () -> Unit) -> Unit,
     onSelectStation: (RadioStation) -> Unit,
     onToggleCurrentFavorite: () -> Unit,
     onToggleStationFavorite: (String) -> Unit,
@@ -203,12 +203,11 @@ fun WaveFmScreen(
         }
     }
     val onAddCustomStreamAndTune = remember(onAddCustomStream, onSelectTab) {
-        { name: String, url: String ->
-            val added = onAddCustomStream(name, url)
-            if (added) {
+        { name: String, url: String, onFieldsClear: () -> Unit ->
+            onAddCustomStream(name, url) {
+                onFieldsClear()
                 onSelectTab(WaveFmTab.TUNER)
             }
-            added
         }
     }
 
@@ -334,6 +333,7 @@ fun WaveFmScreen(
                                 selectedState = uiState.selectedState,
                                 searchQuery = uiState.searchQuery,
                                 isLoadingStations = uiState.isLoadingStations,
+                                loadingStateName = uiState.loadingStateName,
                                 accentColor = activeAccent,
                                 isDarkSurface = isDarkSurface,
                                 onSelectGenre = onSelectGenreFilter,
@@ -358,6 +358,7 @@ fun WaveFmScreen(
                                 accentColor = activeAccent,
                                 isDarkSurface = isDarkSurface,
                                 offlineStatus = radio.offlineStatus,
+                                isValidatingCustomStream = uiState.isValidatingCustomStream,
                                 onThemeModeSelected = onThemeModeSelected,
                                 onAmoledBlackToggled = onAmoledBlackToggled,
                                 onDynamicColorToggled = onDynamicColorToggled,
@@ -956,10 +957,11 @@ private fun PlayerTransportRow(
                     label = "play_icon",
                 ) { (buffering, playing) ->
                     when {
-                        buffering -> CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
+                        buffering -> WaveFmLoader(
+                            size = 28.dp,
                             color = playContentColor,
-                            strokeWidth = 2.6.dp,
+                            contentDescription = stringResource(R.string.status_buffering),
+                            modifier = Modifier.testTag("tuner_buffering_loader"),
                         )
                         playing -> Icon(
                             imageVector = WaveFmIcons.Pause,
