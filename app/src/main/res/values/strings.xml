@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">WaveFM</string>
 
     <!-- Units & Frequency -->
@@ -24,6 +24,7 @@
     <string name="offline_manual_frequency_title">FM Broadcast Band</string>
 
     <!-- Controls & Content Descriptions -->
+    <string name="cd_settings" tools:ignore="UnusedResources">Appearance &amp; Settings</string>
     <string name="cd_play">Play radio</string>
     <string name="cd_pause">Pause radio</string>
     <string name="cd_previous_station">Previous station</string>
@@ -32,9 +33,11 @@
     <string name="cd_seek_up">Seek frequency up</string>
     <string name="cd_favorite_add">Save to favorites</string>
     <string name="cd_favorite_remove">Remove from favorites</string>
+    <string name="cd_all_stations" tools:ignore="UnusedResources">Open all stations</string>
     <string name="cd_close_sheet">Close</string>
 
     <!-- Presets & Stations -->
+    <string name="sheet_stations_title" tools:ignore="UnusedResources">Radio Directory</string>
     <string name="filter_all_genres">All</string>
     <string name="filter_favorites">Favorites</string>
     <string name="filter_favorites_count">Favorites (%1$d)</string>
@@ -72,6 +75,7 @@
     <string name="cd_toggle_mode">Switch between Online and Offline FM mode</string>
     <string name="cd_shuffle_station">Play random station</string>
     <string name="cd_volume_slider">Media volume</string>
+    <string name="cd_volume_down" tools:ignore="UnusedResources">Lower volume</string>
     <string name="cd_volume_up">Higher volume</string>
     <string name="cd_stream_info">Live stream details</string>
     <string name="cd_sleep_timer">Sleep timer</string>
@@ -121,6 +125,11 @@
     <string name="nav_tuner">Tuner</string>
     <string name="nav_stations">Stations</string>
     <string name="nav_settings">Settings</string>
+    <string name="action_mode_online" tools:ignore="UnusedResources">Online</string>
+    <string name="action_mode_offline" tools:ignore="UnusedResources">FM Chip</string>
+    <string name="action_favorite" tools:ignore="UnusedResources">Favorite</string>
+    <string name="action_timer" tools:ignore="UnusedResources">Timer</string>
+    <string name="action_shuffle" tools:ignore="UnusedResources">Shuffle</string>
     <string name="action_swipe_tune">Tune In</string>
 
     <!-- Grouped Station Directory Sections -->
