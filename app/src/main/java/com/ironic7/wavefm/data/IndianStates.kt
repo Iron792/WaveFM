@@ -664,7 +664,7 @@ object IndianStates {
             id = "reg_dl_indraprastha",
             name = "Akashvani Delhi Indraprastha",
             frequencyMhz = 102.6f,
-            streamUrl = "https://airhlspush.pc.cdn.bitgravity.com/httppush/hlspbaudio004/hlspbaudio00464kbps.m3u8",
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio004/playlist.m3u8",
             genre = "Regional",
             location = "New Delhi, IN",
             bitrateLabel = "64 kbps HLS",

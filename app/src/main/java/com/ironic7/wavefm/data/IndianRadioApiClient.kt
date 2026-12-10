@@ -154,6 +154,96 @@ object IndianRadioApiClient {
 
     /**
      * Dynamically matches verified active Radio Browser `url_resolved` streams (MP3/AAC/HLS)
+     * to curated Indian fallback stations by brand/tags while preserving reliable defaults.
+     */
+    internal fun resolveFallbackStreams(
+        fallbackStations: List<RadioStation>,
+        candidates: List<LiveStreamCandidate>,
+    ): List<RadioStation> {
+        if (candidates.isEmpty()) return fallbackStations
+        return fallbackStations.map { station ->
+            val bestMatch = findBestCandidateForCuratedStation(station.id, candidates)
+            if (bestMatch != null) {
+                station.copy(
+                    streamUrl = bestMatch.streamUrl,
+                    bitrateLabel = bestMatch.bitrateLabel,
+                )
+            } else {
+                station
+            }
+        }
+    }
+
+    private fun findBestCandidateForCuratedStation(
+        stationId: String,
+        candidates: List<LiveStreamCandidate>,
+    ): LiveStreamCandidate? {
+        var bestCandidate: LiveStreamCandidate? = null
+        var bestScore = 0
+        for (candidate in candidates) {
+            val score = scoreCuratedFallbackCandidate(stationId, candidate)
+            if (score > bestScore) {
+                bestScore = score
+                bestCandidate = candidate
+            }
+        }
+        return bestCandidate
+    }
+
+    private fun scoreCuratedFallbackCandidate(
+        stationId: String,
+        candidate: LiveStreamCandidate,
+    ): Int {
+        val name = candidate.name.lowercase(Locale.US)
+        val combined = "${candidate.name} ${candidate.tags} ${candidate.state}".lowercase(Locale.US)
+        val clickBonus = (candidate.clickCount.coerceAtMost(5_000) / 500)
+        return when (stationId) {
+            "radio_city_911" -> {
+                if (!name.containsAny("radio city", "radiocity")) return 0
+                var score = 100 + clickBonus
+                if (combined.contains("hindi") || combined.contains("91.1")) score += 40
+                if (combined.containsAny("tamil", "telugu", "kannada", "malayalam", "punjabi")) score -= 30
+                score
+            }
+            "big_fm_927" -> {
+                if (!name.containsAny("big fm", "big 92.7", "92.7 big", "bigfm")) return 0
+                100 + clickBonus + if (combined.contains("92.7") || combined.contains("hindi")) 30 else 0
+            }
+            "red_fm_935" -> {
+                if (!name.containsAny("red fm", "redfm", "93.5 red")) return 0
+                100 + clickBonus + if (combined.contains("93.5") || combined.contains("hindi")) 30 else 0
+            }
+            "air_fm_rainbow" -> {
+                if (!combined.containsAny("fm rainbow", "air rainbow")) return 0
+                100 + clickBonus + if (combined.contains("delhi")) 30 else 0
+            }
+            "radio_mirchi_983" -> {
+                if (!name.containsAny("radio mirchi", "mirchi 98.3", "mirchi")) return 0
+                var score = 100 + clickBonus
+                if (combined.contains("98.3")) score += 35
+                if (combined.contains("hindi") || combined.contains("bollywood")) score += 25
+                if (combined.containsAny("tamil", "telugu", "malayalam", "kannada", "bengali")) score -= 40
+                score
+            }
+            "air_fm_gold" -> {
+                if (!combined.containsAny("fm gold", "air gold")) return 0
+                100 + clickBonus + if (combined.contains("delhi")) 30 else 0
+            }
+            "vividh_bharati" -> {
+                if (!combined.containsAny("vividh bharati", "vividhbharati", "vividh bharti")) return 0
+                100 + clickBonus + if (candidate.streamUrl.contains(".m3u8", ignoreCase = true)) 15 else 0
+            }
+            "air_bhopal" -> {
+                if (!combined.containsAny("akashvani", "all india radio", "air bhopal")) return 0
+                if (!combined.contains("bhopal")) return 0
+                140 + clickBonus
+            }
+            else -> 0
+        }
+    }
+
+    /**
+     * Dynamically matches verified active Radio Browser `url_resolved` streams (MP3/AAC/HLS)
      * to curated Bhopal stations by station name/tags/state while preserving reliable fallbacks.
      */
     internal fun resolveBhopalStreams(

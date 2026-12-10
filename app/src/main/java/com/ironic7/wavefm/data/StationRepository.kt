@@ -94,7 +94,7 @@ object StationRepository {
             id = "air_fm_rainbow",
             name = "AIR FM Rainbow",
             frequencyMhz = 94.3f,
-            streamUrl = "https://airhlspush.pc.cdn.bitgravity.com/httppush/hlspbaudio004/hlspbaudio00464kbps.m3u8",
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio004/playlist.m3u8",
             genre = "Indie",
             location = "New Delhi, IN",
             bitrateLabel = "64 kbps HLS",
@@ -116,7 +116,7 @@ object StationRepository {
             id = "radio_mirchi_983",
             name = "Radio Mirchi 98.3",
             frequencyMhz = 98.3f,
-            streamUrl = "https://eu8.fastcast4u.com/proxy/clyedupq?mp=/1",
+            streamUrl = "https://eu8.fastcast4u.com/proxy/clyedupq/stream",
             genre = "Bollywood",
             location = "Mumbai, IN",
             bitrateLabel = "128 kbps MP3",
@@ -127,7 +127,7 @@ object StationRepository {
             id = "air_fm_gold",
             name = "AIR FM Gold",
             frequencyMhz = 100.1f,
-            streamUrl = "https://airhlspush.pc.cdn.bitgravity.com/httppush/hlspbaudio005/hlspbaudio00564kbps.m3u8",
+            streamUrl = "https://air.pc.cdn.bitgravity.com/air/live/pbaudio005/playlist.m3u8",
             genre = "News",
             location = "New Delhi, IN",
             bitrateLabel = "64 kbps HLS",
@@ -236,7 +236,7 @@ object StationRepository {
             id = "bhopal_mirchi_983",
             name = "Radio Mirchi 98.3 FM (Bhopal)",
             frequencyMhz = 98.3f,
-            streamUrl = "https://eu8.fastcast4u.com/proxy/clyedupq?mp=/1",
+            streamUrl = "https://eu8.fastcast4u.com/proxy/clyedupq/stream",
             genre = "Bollywood",
             location = "Bhopal, IN",
             bitrateLabel = "128 kbps MP3",
@@ -465,6 +465,10 @@ object StationRepository {
         try {
             val liveResult = IndianRadioApiClient.fetchLiveIndianDirectory()
             if (liveResult.stations.isNotEmpty() || liveResult.streamCandidates.isNotEmpty()) {
+                val resolvedFallbacks = IndianRadioApiClient.resolveFallbackStreams(
+                    fallbackStations = fallbackStations,
+                    candidates = liveResult.streamCandidates,
+                )
                 val resolvedBhopal = IndianRadioApiClient.resolveBhopalStreams(
                     bhopalStations = bhopalStations,
                     candidates = liveResult.streamCandidates,
@@ -474,6 +478,7 @@ object StationRepository {
                     existingOrLive = liveResult.stations + existingNonCustom,
                     resolvedBhopal = resolvedBhopal,
                     customs = emptyList(),
+                    resolvedFallbacks = resolvedFallbacks,
                 )
                 val currentCustoms = synchronized(customStationsList) { customStationsList.toList() }
                 publishStations(
@@ -481,6 +486,7 @@ object StationRepository {
                         existingOrLive = mergedNonCustom,
                         resolvedBhopal = resolvedBhopal,
                         customs = currentCustoms,
+                        resolvedFallbacks = resolvedFallbacks,
                     )
                 )
                 prefs.edit {
@@ -600,14 +606,19 @@ object StationRepository {
      * All-India regional fallbacks, dynamically fetched Radio Browser stations, and
      * user-added custom streams. Deduplicates strictly by exact ID or exact normalized name.
      */
+    private fun isDeprecatedFallbackUrl(url: String): Boolean =
+        url.contains("eu8.fastcast4u.com/proxy/clyedupq?mp=/1", ignoreCase = true) ||
+            url.contains("airhlspush.pc.cdn.bitgravity.com", ignoreCase = true)
+
     internal fun mergeDirectory(
         existingOrLive: List<RadioStation>,
         resolvedBhopal: List<RadioStation> = bhopalStations,
         customs: List<RadioStation> = emptyList(),
+        resolvedFallbacks: List<RadioStation> = fallbackStations,
     ): List<RadioStation> {
         val regionalFallbacks = IndianStates.curatedRegionalFallbacks
         val merged = ArrayList<RadioStation>(
-            fallbackStations.size + resolvedBhopal.size + regionalFallbacks.size +
+            resolvedFallbacks.size + resolvedBhopal.size + regionalFallbacks.size +
                 existingOrLive.size + customs.size
         )
         val seenIds = HashSet<String>()
@@ -622,8 +633,18 @@ object StationRepository {
             merged.add(station)
         }
 
-        // 1. Preserve all existing curated Indian stations untouched
-        fallbackStations.forEach(::appendIfUnique)
+        // 1. Preserve all curated Indian stations, upgrading URLs from live Radio Browser matches
+        val cachedById = existingOrLive.associateBy { it.id }
+        resolvedFallbacks.forEach { fallback ->
+            val preferred = if (resolvedFallbacks === fallbackStations) {
+                cachedById[fallback.id]?.takeIf { !isDeprecatedFallbackUrl(it.streamUrl) }?.let { cached ->
+                    fallback.copy(streamUrl = cached.streamUrl, bitrateLabel = cached.bitrateLabel)
+                } ?: fallback
+            } else {
+                fallback
+            }
+            appendIfUnique(preferred)
+        }
 
         // 2. Append all 7 Bhopal stations (preserving any dynamically resolved live streams)
         val cachedBhopalById = existingOrLive
@@ -631,7 +652,7 @@ object StationRepository {
             .associateBy { it.id }
         resolvedBhopal.forEach { bhopal ->
             val preferred = if (resolvedBhopal === bhopalStations) {
-                cachedBhopalById[bhopal.id]?.let { cached ->
+                cachedBhopalById[bhopal.id]?.takeIf { !isDeprecatedFallbackUrl(it.streamUrl) }?.let { cached ->
                     bhopal.copy(streamUrl = cached.streamUrl, bitrateLabel = cached.bitrateLabel)
                 } ?: bhopal
             } else {
@@ -644,7 +665,11 @@ object StationRepository {
         regionalFallbacks.forEach(::appendIfUnique)
 
         // 4. Append all live / cached Radio Browser stations (skipping exact ID/name duplicates only)
-        existingOrLive.forEach(::appendIfUnique)
+        existingOrLive.forEach { station ->
+            if (!isDeprecatedFallbackUrl(station.streamUrl)) {
+                appendIfUnique(station)
+            }
+        }
 
         // 5. Preserve all user-added custom streams
         customs.forEach(::appendIfUnique)

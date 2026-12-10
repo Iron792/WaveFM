@@ -83,7 +83,8 @@ class WaveFmPlaybackService : MediaSessionService() {
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("WaveFM/1.0")
+            .setUserAgent("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 WaveFM/1.0")
+            .setDefaultRequestProperties(mapOf("Icy-MetaData" to "1"))
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)

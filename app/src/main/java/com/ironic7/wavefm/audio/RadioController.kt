@@ -21,6 +21,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ironic7.wavefm.data.IndianStates
@@ -33,6 +34,7 @@ import com.ironic7.wavefm.model.RadioStation
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +43,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.ProtocolException
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 /**
@@ -82,7 +89,11 @@ class UnifiedRadioController(
     private var mediaController: MediaController? = null
     private var pendingOnlinePlayStation: RadioStation? = null
     private var pendingPreparedStation: RadioStation? = null
+    private var streamPreflightJob: Job? = null
+    private var isPlaybackIntended: Boolean = false
     private val failedStationIdsInCycle = LinkedHashSet<String>()
+    private val verifiedStreamTimestamps = ConcurrentHashMap<String, Long>()
+    private val deadStreamTimestamps = ConcurrentHashMap<String, Long>()
     private var isReleased = false
     private var isNoisyReceiverRegistered = false
     private var lastOfflineTuneAtMs = 0L
@@ -210,36 +221,25 @@ class UnifiedRadioController(
             val failedStation = _state.value.currentStation
             if (failedStation != null) {
                 failedStationIdsInCycle.add(failedStation.id)
+                if (isDefinitiveHttpMissingError(error)) {
+                    deadStreamTimestamps[failedStation.streamUrl] = SystemClock.elapsedRealtime()
+                    verifiedStreamTimestamps.remove(failedStation.streamUrl)
+                }
             }
 
-            val queue = StationRepository.activeQueue.value
-            val nextCandidate = findNextUntriedInQueue(queue, failedStation?.id)
-            if (nextCandidate != null && nextCandidate.id != failedStation?.id) {
+            // Never auto-start playback when the user has paused or has not initiated playback
+            if (!isPlaybackIntended) {
+                runCatching { mediaController?.pause() }
                 _state.update { current ->
                     current.copy(
-                        errorMessage = "Station offline — tuning next in queue",
-                        errorEventId = current.errorEventId + 1L,
+                        playbackState = PlaybackState.STOPPED,
+                        errorMessage = null,
                     )
                 }
-                startOnlineStreamOnMain(nextCandidate, clearError = false)
                 return
             }
 
-            // All stations in the active queue failed — stop gracefully and NEVER jump to another region
-            val activeRegion = StationRepository.selectedRegion.value
-            val finalMessage = if (activeRegion != IndianStates.ALL_STATES) {
-                "No reachable stations in $activeRegion"
-            } else {
-                mapPlaybackError(error)
-            }
-            runCatching { mediaController?.pause() }
-            _state.update { current ->
-                current.copy(
-                    playbackState = PlaybackState.ERROR,
-                    errorMessage = finalMessage,
-                    errorEventId = current.errorEventId + 1L,
-                )
-            }
+            advanceToNextOrShowError(failedStation, error)
         }
     }
 
@@ -378,6 +378,9 @@ class UnifiedRadioController(
             if (_state.value.mode == mode) return@runOnMain
 
             if (mode == RadioMode.OFFLINE) {
+                isPlaybackIntended = false
+                streamPreflightJob?.cancel()
+                streamPreflightJob = null
                 pendingOnlinePlayStation = null
                 pendingPreparedStation = null
                 runCatching { mediaController?.pause() }
@@ -582,13 +585,12 @@ class UnifiedRadioController(
             if (controller != null &&
                 controller.isConnected &&
                 controller.currentMediaItem?.mediaId == station.id &&
+                controller.playbackState == Player.STATE_READY &&
                 current.playbackState != PlaybackState.ERROR
             ) {
+                isPlaybackIntended = true
                 runCatching {
                     controller.volume = 1f
-                    if (controller.playbackState == Player.STATE_IDLE) {
-                        controller.prepare()
-                    }
                     controller.play()
                 }.onFailure { throwable ->
                     Log.e(TAG, "Failed to resume online playback", throwable)
@@ -606,6 +608,9 @@ class UnifiedRadioController(
             if (_state.value.mode == RadioMode.OFFLINE) {
                 fmTuner.pause()
             } else {
+                isPlaybackIntended = false
+                streamPreflightJob?.cancel()
+                streamPreflightJob = null
                 pendingOnlinePlayStation = null
                 runCatching { mediaController?.pause() }
                 _state.update {
@@ -688,6 +693,9 @@ class UnifiedRadioController(
     override fun release() {
         runOnMain {
             isReleased = true
+            isPlaybackIntended = false
+            streamPreflightJob?.cancel()
+            streamPreflightJob = null
             pendingOnlinePlayStation = null
             pendingPreparedStation = null
             failedStationIdsInCycle.clear()
@@ -725,6 +733,9 @@ class UnifiedRadioController(
     }
 
     private fun prepareStationPausedOnMain(station: RadioStation) {
+        isPlaybackIntended = false
+        streamPreflightJob?.cancel()
+        streamPreflightJob = null
         val controller = mediaController
         if (controller == null || !controller.isConnected) {
             pendingPreparedStation = station
@@ -733,13 +744,17 @@ class UnifiedRadioController(
         }
         val mediaItem = WaveFmPlaybackService.buildStationMediaItem(station)
         runCatching {
+            // Set metadata/item without opening a live network socket until the user presses Play
             controller.pause()
             controller.setMediaItem(mediaItem)
-            controller.prepare()
         }
     }
 
     private fun startOnlineStreamOnMain(station: RadioStation, clearError: Boolean = true) {
+        isPlaybackIntended = true
+        streamPreflightJob?.cancel()
+        streamPreflightJob = null
+
         _state.update {
             it.copy(
                 currentStation = station,
@@ -763,8 +778,52 @@ class UnifiedRadioController(
             return
         }
 
-        val mediaItem = WaveFmPlaybackService.buildStationMediaItem(station)
+        val now = SystemClock.elapsedRealtime()
+        val deadAt = deadStreamTimestamps[station.streamUrl]
+        if (deadAt != null && now - deadAt < DEAD_STREAM_TTL_MS) {
+            failedStationIdsInCycle.add(station.id)
+            advanceToNextOrShowError(station, error = null)
+            return
+        }
 
+        val verifiedAt = verifiedStreamTimestamps[station.streamUrl]
+        if (verifiedAt != null && now - verifiedAt < VERIFIED_STREAM_TTL_MS) {
+            dispatchMediaItemToPlayer(controller, station)
+            return
+        }
+
+        // Fast non-blocking HTTP pre-flight check catches HTTP 404/410 BEFORE ExoPlayer opens the URL
+        streamPreflightJob = scope.launch {
+            val isMissing = withContext(Dispatchers.IO) {
+                isStreamEndpointMissing(station.streamUrl)
+            }
+            if (isReleased || !isPlaybackIntended || _state.value.mode != RadioMode.ONLINE) {
+                return@launch
+            }
+            if (_state.value.currentStation?.id != station.id) {
+                return@launch
+            }
+            if (isMissing) {
+                deadStreamTimestamps[station.streamUrl] = SystemClock.elapsedRealtime()
+                verifiedStreamTimestamps.remove(station.streamUrl)
+                failedStationIdsInCycle.add(station.id)
+                advanceToNextOrShowError(station, error = null)
+                return@launch
+            }
+
+            verifiedStreamTimestamps[station.streamUrl] = SystemClock.elapsedRealtime()
+            val activeController = mediaController
+            if (activeController != null && activeController.isConnected) {
+                dispatchMediaItemToPlayer(activeController, station)
+            } else {
+                pendingOnlinePlayStation = station
+                connect()
+            }
+        }
+    }
+
+    private fun dispatchMediaItemToPlayer(controller: MediaController, station: RadioStation) {
+        val mediaItem = WaveFmPlaybackService.buildStationMediaItem(station)
         runCatching {
             controller.volume = 1f
             controller.setMediaItem(mediaItem)
@@ -779,6 +838,84 @@ class UnifiedRadioController(
                     errorEventId = it.errorEventId + 1L,
                 )
             }
+        }
+    }
+
+    private fun advanceToNextOrShowError(
+        failedStation: RadioStation?,
+        error: PlaybackException?,
+    ) {
+        val queue = StationRepository.activeQueue.value
+        val nextCandidate = findNextUntriedInQueue(queue, failedStation?.id)
+        if (nextCandidate != null && nextCandidate.id != failedStation?.id) {
+            _state.update { current ->
+                current.copy(
+                    errorMessage = "Station offline — tuning next in queue",
+                    errorEventId = current.errorEventId + 1L,
+                )
+            }
+            startOnlineStreamOnMain(nextCandidate, clearError = false)
+            return
+        }
+
+        // All stations in the active queue failed — stop gracefully and NEVER jump to another region
+        isPlaybackIntended = false
+        val activeRegion = StationRepository.selectedRegion.value
+        val finalMessage = if (activeRegion != IndianStates.ALL_STATES) {
+            "No reachable stations in $activeRegion"
+        } else {
+            error?.let(::mapPlaybackError) ?: "Station temporarily offline"
+        }
+        runCatching { mediaController?.pause() }
+        _state.update { current ->
+            current.copy(
+                playbackState = PlaybackState.ERROR,
+                errorMessage = finalMessage,
+                errorEventId = current.errorEventId + 1L,
+            )
+        }
+    }
+
+    private fun isDefinitiveHttpMissingError(error: PlaybackException): Boolean {
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < 6) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                return cause.responseCode == 404 || cause.responseCode == 410
+            }
+            cause = cause.cause
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * Returns true ONLY when the remote stream endpoint explicitly returns HTTP 404 or 410.
+     * Shoutcast `ICY 200 OK` (ProtocolException) and timeouts return false so ExoPlayer can still attempt playback.
+     */
+    private fun isStreamEndpointMissing(streamUrl: String): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(streamUrl).openConnection() as? HttpURLConnection)?.apply {
+                requestMethod = "GET"
+                connectTimeout = PREFLIGHT_CONNECT_TIMEOUT_MS
+                readTimeout = PREFLIGHT_READ_TIMEOUT_MS
+                instanceFollowRedirects = true
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 WaveFM/1.0",
+                )
+                setRequestProperty("Range", "bytes=0-0")
+            } ?: return false
+            val code = connection.responseCode
+            code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE
+        } catch (_: ProtocolException) {
+            // Shoutcast servers often reply with "ICY 200 OK", which ExoPlayer parses natively
+            false
+        } catch (_: Throwable) {
+            false
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -873,5 +1010,9 @@ class UnifiedRadioController(
         private const val TAG = "UnifiedRadioController"
         private const val SCRUB_TUNE_THROTTLE_MS = 32L
         private const val METADATA_THROTTLE_MS = 400L
+        private const val PREFLIGHT_CONNECT_TIMEOUT_MS = 2_500
+        private const val PREFLIGHT_READ_TIMEOUT_MS = 2_500
+        private const val VERIFIED_STREAM_TTL_MS = 5L * 60L * 1000L
+        private const val DEAD_STREAM_TTL_MS = 2L * 60L * 1000L
     }
 }
