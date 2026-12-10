@@ -119,6 +119,7 @@ fun StationsScreen(
     onToggleFavorite: (String) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    isTabVisible: Boolean = true,
 ) {
     val chipShape = remember { RoundedCornerShape(8.dp) }
     val chipColors = FilterChipDefaults.filterChipColors(
@@ -143,8 +144,8 @@ fun StationsScreen(
     )
     var placeholderIndex by remember { mutableIntStateOf(0) }
     val isSearchEmpty = searchQuery.isEmpty()
-    LaunchedEffect(isSearchEmpty) {
-        if (!isSearchEmpty) return@LaunchedEffect
+    LaunchedEffect(isTabVisible, isSearchEmpty) {
+        if (!isTabVisible || !isSearchEmpty) return@LaunchedEffect
         while (true) {
             delay(3_200L)
             placeholderIndex = (placeholderIndex + 1) % placeholderSuggestions.size

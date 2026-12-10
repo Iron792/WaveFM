@@ -137,6 +137,7 @@ fun HeroTunerCard(
     onRetryStream: () -> Unit,
     onFrequencyClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isActive: Boolean = true,
 ) {
     val view = LocalView.current
     val lightCardBase = Color.White
@@ -169,8 +170,8 @@ fun HeroTunerCard(
     val animatedAccent = animatedAccentState.value
     val cardGradientCache = remember { HeroCardGradientCache() }
 
-    // Draw-phase-only concentric radio wave pulse (zero recompositions/frame at 60/90/120/144Hz)
-    val ringPulseState: State<Float> = if (radio.isPlaying || radio.isBuffering) {
+    // Draw-phase-only concentric radio wave pulse (zero recompositions/frame; paused when tab is hidden)
+    val ringPulseState: State<Float> = if (isActive && (radio.isPlaying || radio.isBuffering)) {
         val transition = rememberInfiniteTransition(label = "hero_rings")
         transition.animateFloat(
             initialValue = 0f,
@@ -472,7 +473,7 @@ fun HeroTunerCard(
 
             // Bottom minimalist soundwave & FM scale visualizer
             HeroWaveDialGraphic(
-                isPlaying = radio.isPlaying,
+                isPlaying = isActive && radio.isPlaying,
                 frequencyFraction = frequencyFraction,
                 accentColor = animatedAccent,
                 isDarkSurface = isDarkSurface,

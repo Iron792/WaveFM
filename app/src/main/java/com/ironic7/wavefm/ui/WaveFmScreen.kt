@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -68,7 +69,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,15 +80,20 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import com.ironic7.wavefm.R
 import com.ironic7.wavefm.audio.GenrePalette
@@ -145,11 +150,11 @@ fun WaveFmScreen(
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val saveableStateHolder = rememberSaveableStateHolder()
     val stationsListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var showJumpFrequencyDialog by rememberSaveable { mutableStateOf(false) }
+    val onOpenJumpFrequency = remember { { showJumpFrequencyDialog = true } }
 
     // Return to primary Tuner tab on system Back press when browsing Stations or Settings
     BackHandler(enabled = uiState.activeTab != WaveFmTab.TUNER) {
@@ -283,87 +288,97 @@ fun WaveFmScreen(
                 )
             },
         ) { innerPadding ->
-            // Instant, zero-lag tab switching with preserved scroll & screen state
+            // Zero-rebuild GPU-accelerated tab stack: all 3 tabs stay alive in memory and
+            // cross-animate via Draw-phase graphicsLayer (120ms FastOutSlowInEasing fade + 6.dp glide)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                saveableStateHolder.SaveableStateProvider(key = uiState.activeTab) {
-                    when (uiState.activeTab) {
-                        WaveFmTab.TUNER -> {
-                            TunerTabContent(
-                                uiState = uiState,
-                                palette = palette,
-                                activeAccent = activeAccent,
-                                isDarkSurface = isDarkSurface,
-                                onSwitchToOnline = onSwitchToOnline,
-                                onToggleMode = onToggleMode,
-                                onFrequencyScrub = onFrequencyScrub,
-                                onFrequencyCommit = onFrequencyCommit,
-                                onOpenJumpFrequency = { showJumpFrequencyDialog = true },
-                                onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
-                                onPreviousOrSeekDown = onPreviousOrSeekDown,
-                                onNextOrSeekUp = onNextOrSeekUp,
-                                onShuffleStation = onShuffleStation,
-                                onToggleCurrentFavorite = onToggleCurrentFavorite,
-                                onVolumeChanged = onVolumeChanged,
-                                onRetryStream = onRetryStream,
-                                onOpenSleepTimer = onOpenSleepTimerSheet,
-                                onOpenStreamInfo = onOpenStreamInfoSheet,
-                            )
-                        }
+                GpuTabLayer(
+                    isSelected = uiState.activeTab == WaveFmTab.TUNER,
+                ) {
+                    TunerTabContent(
+                        radio = radio,
+                        volumeFraction = uiState.volumeFraction,
+                        formattedSleepTimer = uiState.formattedSleepTimer,
+                        isCurrentFavorite = uiState.isCurrentFavorite,
+                        isSleepTimerActive = uiState.isSleepTimerActive,
+                        isStreamInfoOpen = uiState.showStreamInfoSheet,
+                        isTabVisible = uiState.activeTab == WaveFmTab.TUNER,
+                        palette = palette,
+                        activeAccent = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onSwitchToOnline = onSwitchToOnline,
+                        onToggleMode = onToggleMode,
+                        onFrequencyScrub = onFrequencyScrub,
+                        onFrequencyCommit = onFrequencyCommit,
+                        onOpenJumpFrequency = onOpenJumpFrequency,
+                        onTogglePlayPause = triggerPlayPauseWithPermissionCheck,
+                        onPreviousOrSeekDown = onPreviousOrSeekDown,
+                        onNextOrSeekUp = onNextOrSeekUp,
+                        onShuffleStation = onShuffleStation,
+                        onToggleCurrentFavorite = onToggleCurrentFavorite,
+                        onVolumeChanged = onVolumeChanged,
+                        onRetryStream = onRetryStream,
+                        onOpenSleepTimer = onOpenSleepTimerSheet,
+                        onOpenStreamInfo = onOpenStreamInfoSheet,
+                    )
+                }
 
-                        WaveFmTab.STATIONS -> {
-                            StationsScreen(
-                                stationGroups = uiState.stationGroups,
-                                fastScrollSections = uiState.fastScrollSections,
-                                totalStationCount = uiState.filteredStations.items.size,
-                                currentStationId = radio.currentStation?.id,
-                                favoriteStationIds = uiState.favoriteStationIds,
-                                favoriteCount = uiState.favoriteCount,
-                                selectedGenre = uiState.selectedGenreFilter,
-                                selectedState = uiState.selectedState,
-                                searchQuery = uiState.searchQuery,
-                                isInitialLoading = uiState.isInitialLoading,
-                                isLoadingStations = uiState.isLoadingStations,
-                                loadingStateName = uiState.loadingStateName,
-                                accentColor = activeAccent,
-                                isDarkSurface = isDarkSurface,
-                                onSelectGenre = onSelectGenreFilter,
-                                onOpenStatePicker = onOpenStatePickerSheet,
-                                onSearchQueryChanged = onSearchQueryChanged,
-                                onRefreshStations = onRefreshStations,
-                                onSelectStationAndOpenTuner = onSelectStationAndOpenTuner,
-                                onQuickSwipeTune = onSelectStation,
-                                onToggleFavorite = onToggleStationFavorite,
-                                listState = stationsListState,
-                            )
-                        }
+                GpuTabLayer(
+                    isSelected = uiState.activeTab == WaveFmTab.STATIONS,
+                ) {
+                    StationsScreen(
+                        stationGroups = uiState.stationGroups,
+                        fastScrollSections = uiState.fastScrollSections,
+                        totalStationCount = uiState.filteredStations.items.size,
+                        currentStationId = radio.currentStation?.id,
+                        favoriteStationIds = uiState.favoriteStationIds,
+                        favoriteCount = uiState.favoriteCount,
+                        selectedGenre = uiState.selectedGenreFilter,
+                        selectedState = uiState.selectedState,
+                        searchQuery = uiState.searchQuery,
+                        isInitialLoading = uiState.isInitialLoading,
+                        isLoadingStations = uiState.isLoadingStations,
+                        loadingStateName = uiState.loadingStateName,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onSelectGenre = onSelectGenreFilter,
+                        onOpenStatePicker = onOpenStatePickerSheet,
+                        onSearchQueryChanged = onSearchQueryChanged,
+                        onRefreshStations = onRefreshStations,
+                        onSelectStationAndOpenTuner = onSelectStationAndOpenTuner,
+                        onQuickSwipeTune = onSelectStation,
+                        onToggleFavorite = onToggleStationFavorite,
+                        listState = stationsListState,
+                        isTabVisible = uiState.activeTab == WaveFmTab.STATIONS,
+                    )
+                }
 
-                        WaveFmTab.SETTINGS -> {
-                            SettingsScreen(
-                                themeMode = uiState.themeMode,
-                                amoledBlack = uiState.amoledBlack,
-                                dynamicColor = uiState.dynamicColor,
-                                selectedState = uiState.selectedState,
-                                volumeFraction = uiState.volumeFraction,
-                                formattedSleepTimer = uiState.formattedSleepTimer,
-                                accentColor = activeAccent,
-                                isDarkSurface = isDarkSurface,
-                                offlineStatus = radio.offlineStatus,
-                                isValidatingCustomStream = uiState.isValidatingCustomStream,
-                                onThemeModeSelected = onThemeModeSelected,
-                                onAmoledBlackToggled = onAmoledBlackToggled,
-                                onDynamicColorToggled = onDynamicColorToggled,
-                                onOpenStatePicker = onOpenStatePickerSheet,
-                                onVolumeChanged = onVolumeChanged,
-                                onOpenSleepTimer = onOpenSleepTimerSheet,
-                                onAddCustomStream = onAddCustomStreamAndTune,
-                                listState = settingsListState,
-                            )
-                        }
-                    }
+                GpuTabLayer(
+                    isSelected = uiState.activeTab == WaveFmTab.SETTINGS,
+                ) {
+                    SettingsScreen(
+                        themeMode = uiState.themeMode,
+                        amoledBlack = uiState.amoledBlack,
+                        dynamicColor = uiState.dynamicColor,
+                        selectedState = uiState.selectedState,
+                        volumeFraction = uiState.volumeFraction,
+                        formattedSleepTimer = uiState.formattedSleepTimer,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        offlineStatus = radio.offlineStatus,
+                        isValidatingCustomStream = uiState.isValidatingCustomStream,
+                        onThemeModeSelected = onThemeModeSelected,
+                        onAmoledBlackToggled = onAmoledBlackToggled,
+                        onDynamicColorToggled = onDynamicColorToggled,
+                        onOpenStatePicker = onOpenStatePickerSheet,
+                        onVolumeChanged = onVolumeChanged,
+                        onOpenSleepTimer = onOpenSleepTimerSheet,
+                        onAddCustomStream = onAddCustomStreamAndTune,
+                        listState = settingsListState,
+                    )
                 }
             }
         }
@@ -585,8 +600,57 @@ private fun WaveFmNavigationBar(
 }
 
 @Composable
+private fun GpuTabLayer(
+    isSelected: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val slideDistancePx = with(LocalDensity.current) { 6.dp.toPx() }
+    val progressState = animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "tabLayerTransition",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(if (isSelected) 1f else 0f)
+            .graphicsLayer {
+                val p = progressState.value
+                alpha = p
+                translationY = (1f - p) * slideDistancePx
+            }
+            .then(
+                if (isSelected) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clearAndSetSemantics {}
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                }
+            ),
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun TunerTabContent(
-    uiState: WaveFmUiState,
+    radio: RadioControllerState,
+    volumeFraction: Float,
+    formattedSleepTimer: String?,
+    isCurrentFavorite: Boolean,
+    isSleepTimerActive: Boolean,
+    isStreamInfoOpen: Boolean,
+    isTabVisible: Boolean,
     palette: GenrePalette,
     activeAccent: Color,
     isDarkSurface: Boolean,
@@ -605,8 +669,6 @@ private fun TunerTabContent(
     onOpenSleepTimer: () -> Unit,
     onOpenStreamInfo: () -> Unit,
 ) {
-    val radio = uiState.radio
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -626,7 +688,7 @@ private fun TunerTabContent(
         ) {
             // 1. Clean centered WaveFM brand header (open & airy)
             PlayerTopHeader(
-                formattedSleepTimer = uiState.formattedSleepTimer,
+                formattedSleepTimer = formattedSleepTimer,
                 accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
                 onOpenSleepTimer = onOpenSleepTimer,
@@ -652,6 +714,7 @@ private fun TunerTabContent(
                 onSwitchToOnline = onSwitchToOnline,
                 onRetryStream = onRetryStream,
                 onFrequencyClick = onOpenJumpFrequency,
+                isActive = isTabVisible,
                 modifier = cardModifier,
             )
 
@@ -702,7 +765,7 @@ private fun TunerTabContent(
 
             // 6. Inline Volume Slider synced with AudioManager.STREAM_MUSIC
             InlineVolumeSlider(
-                volumeFraction = uiState.volumeFraction,
+                volumeFraction = volumeFraction,
                 accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
                 onVolumeChanged = onVolumeChanged,
@@ -733,9 +796,9 @@ private fun TunerTabContent(
             // 8. Compact 5-Icon Utility Row (Online/Offline | Info | Favorite | Timer | Shuffle)
             CompactTunerUtilityRow(
                 mode = radio.mode,
-                isStreamInfoOpen = uiState.showStreamInfoSheet,
-                isFavorite = uiState.isCurrentFavorite,
-                isSleepTimerActive = uiState.isSleepTimerActive,
+                isStreamInfoOpen = isStreamInfoOpen,
+                isFavorite = isCurrentFavorite,
+                isSleepTimerActive = isSleepTimerActive,
                 accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
                 onToggleMode = onToggleMode,
