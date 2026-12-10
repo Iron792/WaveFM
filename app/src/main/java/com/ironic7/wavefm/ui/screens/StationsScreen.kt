@@ -19,12 +19,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -155,7 +152,6 @@ fun StationsScreen(
     }
 
     val groups = stationGroups.items
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pullToRefreshState = rememberPullToRefreshState()
     val loaderContainerColor = waveFmLoaderContainerColor(accentColor, isDarkSurface)
     val loadingStatusLabel = when {
@@ -317,7 +313,7 @@ fun StationsScreen(
                         .testTag("stations_lazy_list"),
                     contentPadding = PaddingValues(
                         top = 4.dp,
-                        bottom = 112.dp + navBarBottom,
+                        bottom = 16.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -572,9 +568,7 @@ fun StationsScreen(
                         sections = fastScrollSections.items,
                         listState = listState,
                         accentColor = accentColor,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(bottom = 96.dp + navBarBottom),
+                        modifier = Modifier.align(Alignment.CenterEnd),
                     )
                 }
 
@@ -583,9 +577,7 @@ fun StationsScreen(
                     visible = isLoadingStations && !loadingStateName.isNullOrBlank() && groups.isNotEmpty(),
                     enter = fadeIn(tween(160)),
                     exit = fadeOut(tween(160)),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(bottom = 96.dp + navBarBottom),
+                    modifier = Modifier.align(Alignment.Center),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
