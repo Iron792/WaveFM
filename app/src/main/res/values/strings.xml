@@ -41,7 +41,10 @@
     <string name="filter_all_genres">All</string>
     <string name="filter_favorites">Favorites</string>
     <string name="filter_favorites_count">Favorites (%1$d)</string>
-    <string name="search_stations_placeholder">Search station, city, or language…</string>
+    <string name="search_stations_placeholder" tools:ignore="UnusedResources">Search station, city, or language…</string>
+    <string name="search_placeholder_bhopal">Search Bhopal FM…</string>
+    <string name="search_placeholder_vividh">Search Vividh Bharati…</string>
+    <string name="search_placeholder_regional">Search Tamil, Punjabi…</string>
     <string name="cd_clear_search">Clear search</string>
     <string name="cd_refresh_stations">Refresh live Indian stations</string>
     <string name="empty_search_title">No matching stations</string>

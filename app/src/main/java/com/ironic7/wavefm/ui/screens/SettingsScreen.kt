@@ -161,7 +161,7 @@ fun SettingsScreen(
                     start = 20.dp,
                     end = 20.dp,
                     top = 8.dp,
-                    bottom = 104.dp + navBarBottom,
+                    bottom = 112.dp + navBarBottom,
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

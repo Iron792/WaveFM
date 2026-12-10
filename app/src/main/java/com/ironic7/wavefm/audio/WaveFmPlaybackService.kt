@@ -1,10 +1,12 @@
 package com.ironic7.wavefm.audio
 
 import android.Manifest
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -24,10 +26,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.ironic7.wavefm.MainActivity
 import com.ironic7.wavefm.R
 import com.ironic7.wavefm.data.StationRepository
@@ -59,18 +63,19 @@ class WaveFmPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var favoriteStationIds: Set<String> = StationRepository.defaultFavoriteIds
     private var lastAppliedIcyTitle: String? = null
+    private var lastIcyNotificationUpdateAtMs: Long = 0L
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         preferencesRepository = WaveFmPreferencesRepository(applicationContext)
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+        val defaultProvider = DefaultMediaNotificationProvider.Builder(this)
             .build()
             .apply {
                 setSmallIcon(R.drawable.ic_notification_radio)
             }
-        setMediaNotificationProvider(notificationProvider)
+        setMediaNotificationProvider(SilentUpdateMediaNotificationProvider(defaultProvider))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -258,12 +263,17 @@ class WaveFmPlaybackService : MediaSessionService() {
 
     private fun updateLiveNotificationMetadata(icyTitle: String) {
         if (icyTitle == lastAppliedIcyTitle) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAppliedIcyTitle != null && now - lastIcyNotificationUpdateAtMs < ICY_NOTIFICATION_THROTTLE_MS) {
+            return
+        }
         val player = exoPlayer ?: return
         val currentItem = player.currentMediaItem ?: return
         val station = currentActiveStation() ?: return
         if (icyTitle.equals(station.name, ignoreCase = true)) return
 
         lastAppliedIcyTitle = icyTitle
+        lastIcyNotificationUpdateAtMs = now
 
         val artworkBytes = StationArtworkGenerator.generateArtworkPngBytes(
             frequencyLabel = station.displayFrequencyNumber,
@@ -360,8 +370,47 @@ class WaveFmPlaybackService : MediaSessionService() {
         }
     }
 
+    @UnstableApi
+    private class SilentUpdateMediaNotificationProvider(
+        private val delegate: DefaultMediaNotificationProvider,
+    ) : MediaNotification.Provider {
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            customLayout: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            onNotificationChangedCallback: MediaNotification.Provider.Callback,
+        ): MediaNotification {
+            val wrappedCallback = MediaNotification.Provider.Callback { updated ->
+                markOnlyAlertOnce(updated)
+                onNotificationChangedCallback.onNotificationChanged(updated)
+            }
+            val mediaNotification = delegate.createNotification(
+                mediaSession,
+                customLayout,
+                actionFactory,
+                wrappedCallback,
+            )
+            markOnlyAlertOnce(mediaNotification)
+            return mediaNotification
+        }
+
+        override fun handleCustomCommand(
+            session: MediaSession,
+            action: String,
+            extras: Bundle,
+        ): Boolean = delegate.handleCustomCommand(session, action, extras)
+
+        private fun markOnlyAlertOnce(mediaNotification: MediaNotification) {
+            // Equivalent to NotificationCompat.Builder.setOnlyAlertOnce(true)
+            mediaNotification.notification.flags =
+                mediaNotification.notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
+        }
+    }
+
     companion object {
         private const val TAG = "WaveFmPlaybackService"
+        private const val ICY_NOTIFICATION_THROTTLE_MS = 1_500L
         const val ACTION_TOGGLE_FAVORITE = "com.ironic7.wavefm.TOGGLE_FAVORITE"
         val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
 

@@ -74,6 +74,7 @@ data class WaveFmUiState(
     val favoriteCount: Int = 0,
     val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
     val isCurrentFavorite: Boolean = false,
+    val isInitialLoading: Boolean = true,
     val isLoadingStations: Boolean = false,
     val loadingStateName: String? = null,
     val isValidatingCustomStream: Boolean = false,
@@ -114,6 +115,12 @@ private data class DirectoryFilterQuery(
     val searchQuery: String,
 )
 
+private data class LoadingStatusSnapshot(
+    val isLoadingLive: Boolean,
+    val loadingRegionName: String?,
+    val isInitialCacheLoaded: Boolean,
+)
+
 private data class StationDirectorySnapshot(
     val filteredStations: ImmutableList<RadioStation>,
     val stationGroups: ImmutableList<StationGroupSection>,
@@ -123,6 +130,7 @@ private data class StationDirectorySnapshot(
     val selectedRegion: String,
     val regionalAllStatesCount: Int,
     val stateStationCounts: ImmutableMap<String, Int>,
+    val isInitialLoading: Boolean,
     val isLoadingLive: Boolean,
     val loadingRegionName: String?,
 )
@@ -157,15 +165,26 @@ class WaveFmViewModel(
         .map { it.favoriteStationIds }
         .distinctUntilChanged()
 
+    private val directoryLoadingStatusFlow = combine(
+        StationRepository.isLoadingLive,
+        StationRepository.loadingRegionName,
+        StationRepository.isInitialCacheLoaded,
+    ) { isLoadingLive, loadingRegionName, isInitialCacheLoaded ->
+        LoadingStatusSnapshot(
+            isLoadingLive = isLoadingLive,
+            loadingRegionName = loadingRegionName,
+            isInitialCacheLoaded = isInitialCacheLoaded,
+        )
+    }.distinctUntilChanged()
+
     // Heavy station search/genre/state filtering runs off the Main thread and ONLY when directory inputs change —
     // never on volume slider drags, frequency scrubs, or 1-second sleep timer ticks.
     private val directorySnapshotFlow = combine(
         StationRepository.stationsFlow,
-        StationRepository.isLoadingLive,
-        StationRepository.loadingRegionName,
+        directoryLoadingStatusFlow,
         favoriteIdsFlow,
         directoryFilterQueryFlow,
-    ) { allStations, isLoadingLive, loadingRegionName, favIds, query ->
+    ) { allStations, loadingStatus, favIds, query ->
         val selectedRegionValue = query.selectedState
         val isSpecificRegion = selectedRegionValue != IndianStates.ALL_STATES
 
@@ -237,8 +256,9 @@ class WaveFmViewModel(
             selectedRegion = selectedRegionValue,
             regionalAllStatesCount = regionalAllStatesCount,
             stateStationCounts = ImmutableMap(stateCounts),
-            isLoadingLive = isLoadingLive,
-            loadingRegionName = loadingRegionName,
+            isInitialLoading = !loadingStatus.isInitialCacheLoaded,
+            isLoadingLive = loadingStatus.isLoadingLive,
+            loadingRegionName = loadingStatus.loadingRegionName,
         )
     }.flowOn(Dispatchers.Default)
 
@@ -654,6 +674,7 @@ class WaveFmViewModel(
             favoriteCount = directory.favoriteCount,
             favoriteStationIds = directory.favoriteStationIds,
             isCurrentFavorite = isCurrentFavorite,
+            isInitialLoading = directory.isInitialLoading,
             isLoadingStations = directory.isLoadingLive,
             loadingStateName = directory.loadingRegionName,
             isValidatingCustomStream = utility.isValidatingCustomStream,
@@ -739,7 +760,8 @@ class WaveFmViewModel(
         if (groups.isEmpty()) return emptyList()
         val sections = ArrayList<FastScrollSection>(28)
         val seenLetters = HashSet<String>()
-        var itemIndex = 0
+        // Index 0 in StationsScreen LazyColumn is reserved for the scrollable Filter/State header
+        var itemIndex = 1
         groups.forEach { group ->
             if (group.id == "bhopal_local") {
                 sections += FastScrollSection(letter = "B", listIndex = itemIndex)

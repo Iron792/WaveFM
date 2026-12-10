@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -249,34 +248,19 @@ fun WaveFmScreen(
         label = "ambientTop",
     )
 
+    val ambientGradientCache = remember { AmbientGradientCache() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(surfaceBase)
             .drawBehind {
-                val topColor = animatedAmbientTopState.value
-                val midColor = if (isDarkSurface) {
-                    topColor.copy(alpha = 0.22f).compositeOver(surfaceBase)
-                } else {
-                    topColor.copy(alpha = 0.35f).compositeOver(surfaceBase)
-                }
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = if (isDarkSurface) {
-                            arrayOf(
-                                0.0f to topColor,
-                                0.42f to midColor,
-                                0.66f to surfaceBase,
-                                1.0f to surfaceBase,
-                            )
-                        } else {
-                            arrayOf(
-                                0.0f to topColor,
-                                0.28f to midColor,
-                                0.52f to surfaceBase,
-                                1.0f to surfaceBase,
-                            )
-                        },
+                    brush = ambientGradientCache.getBrush(
+                        topColor = animatedAmbientTopState.value,
+                        surfaceBase = surfaceBase,
+                        isDark = isDarkSurface,
+                        height = size.height,
                     ),
                 )
             },
@@ -290,7 +274,7 @@ fun WaveFmScreen(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(bottom = 88.dp),
+                        .padding(bottom = 90.dp),
                 )
             },
         ) { innerPadding ->
@@ -336,6 +320,7 @@ fun WaveFmScreen(
                                 selectedGenre = uiState.selectedGenreFilter,
                                 selectedState = uiState.selectedState,
                                 searchQuery = uiState.searchQuery,
+                                isInitialLoading = uiState.isInitialLoading,
                                 isLoadingStations = uiState.isLoadingStations,
                                 loadingStateName = uiState.loadingStateName,
                                 accentColor = activeAccent,
@@ -378,7 +363,7 @@ fun WaveFmScreen(
             }
         }
 
-        // Telegram-style Floating Dock Navigation Bar overlay so lists scroll cleanly underneath
+        // Detached Floating Frosted Capsule Dock overlaid above gesture bar so lists scroll underneath
         FloatingDockNavigationBar(
             activeTab = uiState.activeTab,
             accentColor = activeAccent,
@@ -388,7 +373,8 @@ fun WaveFmScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 10.dp),
         )
     }
 
@@ -435,6 +421,62 @@ fun WaveFmScreen(
     }
 }
 
+private class AmbientGradientCache {
+    private var cachedTop: Color = Color.Unspecified
+    private var cachedBase: Color = Color.Unspecified
+    private var cachedDark: Boolean = false
+    private var cachedHeight: Float = -1f
+    private var cachedBrush: Brush? = null
+
+    fun getBrush(
+        topColor: Color,
+        surfaceBase: Color,
+        isDark: Boolean,
+        height: Float,
+    ): Brush {
+        val existing = cachedBrush
+        if (existing != null &&
+            cachedTop == topColor &&
+            cachedBase == surfaceBase &&
+            cachedDark == isDark &&
+            cachedHeight == height
+        ) {
+            return existing
+        }
+        val midColor = if (isDark) {
+            topColor.copy(alpha = 0.22f).compositeOver(surfaceBase)
+        } else {
+            topColor.copy(alpha = 0.35f).compositeOver(surfaceBase)
+        }
+        val endY = height.coerceAtLeast(1f)
+        val brush = if (isDark) {
+            Brush.verticalGradient(
+                0.0f to topColor,
+                0.42f to midColor,
+                0.66f to surfaceBase,
+                1.0f to surfaceBase,
+                startY = 0f,
+                endY = endY,
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to topColor,
+                0.28f to midColor,
+                0.52f to surfaceBase,
+                1.0f to surfaceBase,
+                startY = 0f,
+                endY = endY,
+            )
+        }
+        cachedTop = topColor
+        cachedBase = surfaceBase
+        cachedDark = isDark
+        cachedHeight = height
+        cachedBrush = brush
+        return brush
+    }
+}
+
 @Composable
 private fun FloatingDockNavigationBar(
     activeTab: WaveFmTab,
@@ -445,34 +487,34 @@ private fun FloatingDockNavigationBar(
     modifier: Modifier = Modifier,
 ) {
     val dockContainerColor = when {
-        isDarkSurface && amoledBlack -> Color(0xFF121216).copy(alpha = 0.94f)
-        isDarkSurface -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
-        else -> Color.White.copy(alpha = 0.94f)
+        isDarkSurface && amoledBlack -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+        isDarkSurface -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+        else -> Color.White.copy(alpha = 0.72f)
+            .compositeOver(MaterialTheme.colorScheme.surfaceContainer)
+            .copy(alpha = 0.90f)
     }
-    val borderColor = if (isDarkSurface) {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    } else {
-        accentColor.copy(alpha = 0.22f)
-    }
-    val shadowElevation = if (isDarkSurface) 0.dp else 4.dp
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(
+        alpha = if (isDarkSurface) 0.60f else 0.75f,
+    )
+    val shadowElevation = if (isDarkSurface) 0.dp else 2.dp
 
     Surface(
         modifier = modifier
-            .wrapContentWidth()
-            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .widthIn(max = 336.dp)
             .height(64.dp)
             .testTag("wavefm_navigation_bar"),
         shape = CircleShape,
         color = dockContainerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.5.dp, borderColor),
         shadowElevation = shadowElevation,
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
-                .fillMaxHeight()
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FloatingDockTabItem(
@@ -483,6 +525,7 @@ private fun FloatingDockNavigationBar(
                 isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.TUNER) },
                 testTag = "nav_tab_tuner",
+                modifier = Modifier.weight(1f),
             )
             FloatingDockTabItem(
                 selected = activeTab == WaveFmTab.STATIONS,
@@ -492,6 +535,7 @@ private fun FloatingDockNavigationBar(
                 isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.STATIONS) },
                 testTag = "nav_tab_stations",
+                modifier = Modifier.weight(1f),
             )
             FloatingDockTabItem(
                 selected = activeTab == WaveFmTab.SETTINGS,
@@ -501,6 +545,7 @@ private fun FloatingDockNavigationBar(
                 isDarkSurface = isDarkSurface,
                 onClick = { onSelectTab(WaveFmTab.SETTINGS) },
                 testTag = "nav_tab_settings",
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -515,6 +560,7 @@ private fun FloatingDockTabItem(
     isDarkSurface: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
     val pillColor by animateColorAsState(
@@ -523,7 +569,7 @@ private fun FloatingDockTabItem(
         } else {
             Color.Transparent
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "dockTabPill",
     )
     val contentColor by animateColorAsState(
@@ -532,15 +578,28 @@ private fun FloatingDockTabItem(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "dockTabContent",
     )
     val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "dockTabScale",
+    )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
-            .widthIn(min = 84.dp)
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
             .background(pillColor)
             .semantics { this.selected = selected }
@@ -555,7 +614,7 @@ private fun FloatingDockTabItem(
                     onClick()
                 },
             )
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
@@ -615,7 +674,7 @@ private fun TunerTabContent(
             .fillMaxSize()
             .widthIn(max = 520.dp)
             .then(if (isCompactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 92.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 100.dp)
 
         Column(
             modifier = columnModifier,

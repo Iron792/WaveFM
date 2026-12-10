@@ -315,6 +315,9 @@ object StationRepository {
     private val _loadingRegionName = MutableStateFlow<String?>(null)
     val loadingRegionName: StateFlow<String?> = _loadingRegionName.asStateFlow()
 
+    private val _isInitialCacheLoaded = MutableStateFlow(false)
+    val isInitialCacheLoaded: StateFlow<Boolean> = _isInitialCacheLoaded.asStateFlow()
+
     val stations: List<RadioStation>
         get() = _stationsFlow.value
 
@@ -427,26 +430,30 @@ object StationRepository {
         }
 
         var hasValidCache = false
-        if (!cachedJson.isNullOrBlank()) {
-            val cachedList = IndianRadioApiClient.deserializeCachedStations(cachedJson)
-            if (cachedList.isNotEmpty()) {
+        try {
+            if (!cachedJson.isNullOrBlank()) {
+                val cachedList = IndianRadioApiClient.deserializeCachedStations(cachedJson)
+                if (cachedList.isNotEmpty()) {
+                    publishStations(
+                        mergeDirectory(
+                            existingOrLive = cachedList,
+                            resolvedBhopal = bhopalStations,
+                            customs = snapshotCustom,
+                        )
+                    )
+                    hasValidCache = true
+                }
+            } else if (snapshotCustom.isNotEmpty()) {
                 publishStations(
                     mergeDirectory(
-                        existingOrLive = cachedList,
+                        existingOrLive = emptyList(),
                         resolvedBhopal = bhopalStations,
                         customs = snapshotCustom,
                     )
                 )
-                hasValidCache = true
             }
-        } else if (snapshotCustom.isNotEmpty()) {
-            publishStations(
-                mergeDirectory(
-                    existingOrLive = emptyList(),
-                    resolvedBhopal = bhopalStations,
-                    customs = snapshotCustom,
-                )
-            )
+        } finally {
+            _isInitialCacheLoaded.value = true
         }
 
         val isStale = (System.currentTimeMillis() - cachedTs) > CACHE_TTL_MS

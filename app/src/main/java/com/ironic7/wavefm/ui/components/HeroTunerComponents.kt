@@ -60,7 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -98,6 +98,35 @@ import kotlin.math.sin
 
 private val HeroCardShape = RoundedCornerShape(24.dp)
 
+private class HeroCardGradientCache {
+    private var cachedTop: Color = Color.Unspecified
+    private var cachedBottom: Color = Color.Unspecified
+    private var cachedHeight: Float = -1f
+    private var cachedBrush: Brush? = null
+
+    fun getBrush(topColor: Color, bottomColor: Color, height: Float): Brush {
+        val existing = cachedBrush
+        if (existing != null &&
+            cachedTop == topColor &&
+            cachedBottom == bottomColor &&
+            cachedHeight == height
+        ) {
+            return existing
+        }
+        val brush = Brush.verticalGradient(
+            0f to topColor,
+            1f to bottomColor,
+            startY = 0f,
+            endY = height.coerceAtLeast(1f),
+        )
+        cachedTop = topColor
+        cachedBottom = bottomColor
+        cachedHeight = height
+        cachedBrush = brush
+        return brush
+    }
+}
+
 @Composable
 fun HeroTunerCard(
     radio: RadioControllerState,
@@ -132,11 +161,13 @@ fun HeroTunerCard(
         animationSpec = tween(350),
         label = "heroCardBottom",
     )
-    val animatedAccent by animateColorAsState(
+    val animatedAccentState = animateColorAsState(
         targetValue = activeAccent,
         animationSpec = tween(350),
         label = "heroAccent",
     )
+    val animatedAccent = animatedAccentState.value
+    val cardGradientCache = remember { HeroCardGradientCache() }
 
     // Draw-phase-only concentric radio wave pulse (zero recompositions/frame at 60/90/120/144Hz)
     val ringPulseState: State<Float> = if (radio.isPlaying || radio.isBuffering) {
@@ -198,41 +229,13 @@ fun HeroTunerCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(HeroCardShape)
-            .drawBehind {
-                // 1. Base ambient gradient
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            animatedCardTopState.value,
-                            animatedCardBottomState.value,
-                        ),
-                    ),
-                )
-                // 2. Animated concentric radio wave rings (read strictly inside Draw phase)
-                val center = Offset(size.width * 0.5f, size.height * 0.46f)
-                val minDim = size.minDimension
-                val pulse = ringPulseState.value
-                val ringCount = 3
-                for (i in 0 until ringCount) {
-                    val phase = (pulse + i.toFloat() / ringCount) % 1f
-                    val radius = minDim * (0.24f + phase * 0.58f)
-                    val fadeAlpha = (1f - phase).coerceIn(0f, 1f)
-                    val baseAlpha = if (isDarkSurface) 0.16f else 0.18f
-                    drawCircle(
-                        color = animatedAccent.copy(alpha = baseAlpha * fadeAlpha),
-                        radius = radius,
-                        center = center,
-                        style = Stroke(width = (1.6f - 0.6f * phase).dp.toPx()),
-                    )
+            .drawWithCache {
+                // Pre-allocate static strokes & contrast scrim outside the 120fps draw loop (0 allocs/frame)
+                val anchorStroke = Stroke(width = 1.25.dp.toPx())
+                val ringStrokes = Array(12) { idx ->
+                    val phase = idx / 11f
+                    Stroke(width = (1.6f - 0.6f * phase).dp.toPx())
                 }
-                // Static anchor halo ring
-                drawCircle(
-                    color = animatedAccent.copy(alpha = if (isDarkSurface) 0.11f else 0.13f),
-                    radius = minDim * 0.30f,
-                    center = center,
-                    style = Stroke(width = 1.25.dp.toPx()),
-                )
-                // 3. Layered vertical contrast scrim so frequency text & badges stay razor-sharp
                 val scrimBottom = if (isDarkSurface) {
                     Color.Black.copy(alpha = 0.28f)
                 } else {
@@ -243,15 +246,53 @@ fun HeroTunerCard(
                 } else {
                     Color.Transparent
                 }
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to scrimTop,
-                            0.55f to Color.Transparent,
-                            1.0f to scrimBottom,
-                        ),
-                    ),
+                val scrimBrush = Brush.verticalGradient(
+                    0.0f to scrimTop,
+                    0.55f to Color.Transparent,
+                    1.0f to scrimBottom,
+                    startY = 0f,
+                    endY = size.height.coerceAtLeast(1f),
                 )
+                val center = Offset(size.width * 0.5f, size.height * 0.46f)
+                val minDim = size.minDimension
+                val baseRingAlpha = if (isDarkSurface) 0.16f else 0.18f
+                val anchorRingAlpha = if (isDarkSurface) 0.11f else 0.13f
+
+                onDrawBehind {
+                    // 1. Base ambient gradient (cached across steady playback frames)
+                    drawRect(
+                        brush = cardGradientCache.getBrush(
+                            topColor = animatedCardTopState.value,
+                            bottomColor = animatedCardBottomState.value,
+                            height = size.height,
+                        ),
+                    )
+                    // 2. Animated concentric radio wave rings (zero allocations per frame at 120fps)
+                    val accent = animatedAccentState.value
+                    val pulse = ringPulseState.value
+                    val ringCount = 3
+                    for (i in 0 until ringCount) {
+                        val phase = (pulse + i.toFloat() / ringCount) % 1f
+                        val radius = minDim * (0.24f + phase * 0.58f)
+                        val fadeAlpha = (1f - phase).coerceIn(0f, 1f)
+                        val strokeIdx = (phase * 11f).roundToInt().coerceIn(0, 11)
+                        drawCircle(
+                            color = accent.copy(alpha = baseRingAlpha * fadeAlpha),
+                            radius = radius,
+                            center = center,
+                            style = ringStrokes[strokeIdx],
+                        )
+                    }
+                    // Static anchor halo ring
+                    drawCircle(
+                        color = accent.copy(alpha = anchorRingAlpha),
+                        radius = minDim * 0.30f,
+                        center = center,
+                        style = anchorStroke,
+                    )
+                    // 3. Layered vertical contrast scrim so frequency text & badges stay razor-sharp
+                    drawRect(brush = scrimBrush)
+                }
             }
             .border(
                 width = 1.dp,
@@ -580,22 +621,27 @@ private fun HeroWaveDialGraphic(
     Canvas(modifier = modifier) {
         val phase = phaseState.value
         val barCount = 35
-        val spacing = size.width / (barCount - 1)
+        val invBarSpan = 1f / (barCount - 1)
+        val spacing = size.width * invBarSpan
         val barWidth = 2.4.dp.toPx()
+        val halfBarWidth = barWidth * 0.5f
+        val needleWidth = barWidth * 1.45f
+        val minBarHeight = 4.dp.toPx()
+        val corner = CornerRadius(barWidth, barWidth)
         val maxHeight = size.height
         val needleIndex = (frequencyFraction * (barCount - 1)).roundToInt().coerceIn(0, barCount - 1)
 
         for (i in 0 until barCount) {
             val x = i * spacing
-            val normalizedPos = i.toFloat() / (barCount - 1)
+            val normalizedPos = i * invBarSpan
             val distanceFromNeedle = abs(normalizedPos - frequencyFraction)
             val focusWeight = (1f - (distanceFromNeedle * 3.2f)).coerceIn(0.22f, 1f)
 
             val barHeight = if (isPlaying) {
                 val wave = 0.5f + 0.5f * sin(phase + i * 0.55f)
                 val harmonic = 0.5f + 0.5f * sin(phase * 1.6f - i * 0.35f)
-                val level = (0.18f + 0.78f * (wave * 0.65f + harmonic * 0.35f) * focusWeight)
-                (maxHeight * level).coerceAtLeast(4.dp.toPx())
+                val level = 0.18f + 0.78f * (wave * 0.65f + harmonic * 0.35f) * focusWeight
+                (maxHeight * level).coerceAtLeast(minBarHeight)
             } else {
                 val isMajor = i % 5 == 0
                 val baseH = if (isMajor) maxHeight * 0.46f else maxHeight * 0.24f
@@ -605,16 +651,18 @@ private fun HeroWaveDialGraphic(
             val isNeedle = i == needleIndex
             val color = when {
                 isNeedle -> accentColor
-                isPlaying -> neutralBarBase.copy(alpha = if (isDarkSurface) 0.22f + 0.48f * focusWeight else 0.18f + 0.38f * focusWeight)
+                isPlaying -> neutralBarBase.copy(
+                    alpha = if (isDarkSurface) 0.22f + 0.48f * focusWeight else 0.18f + 0.38f * focusWeight,
+                )
                 else -> neutralBarBase.copy(alpha = if (i % 5 == 0) 0.38f else 0.18f)
             }
 
-            val top = (maxHeight - barHeight) / 2f
+            val top = (maxHeight - barHeight) * 0.5f
             drawRoundRect(
                 color = color,
-                topLeft = Offset(x - barWidth / 2f, top),
-                size = Size(if (isNeedle) barWidth * 1.45f else barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth, barWidth),
+                topLeft = Offset(x - halfBarWidth, top),
+                size = Size(if (isNeedle) needleWidth else barWidth, barHeight),
+                cornerRadius = corner,
             )
         }
     }

@@ -72,10 +72,10 @@ val DarkOnError = Color(0xFF690005)
 val DarkErrorContainer = Color(0xFF93000A)
 val DarkOnErrorContainer = Color(0xFFFFDAD6)
 
-// Pure AMOLED Black (#000000) Surface Overrides
+// Pure AMOLED Black (#000000) Surface Overrides with subtly elevated tonal containers
 val AmoledBlack = Color(0xFF000000)
-val AmoledSurfaceContainerLow = Color(0xFF0A0B0D)
-val AmoledSurfaceContainer = Color(0xFF111317)
-val AmoledSurfaceContainerHigh = Color(0xFF181B21)
-val AmoledSurfaceContainerHighest = Color(0xFF21252D)
-val AmoledOutlineVariant = Color(0xFF262B34)
+val AmoledSurfaceContainerLow = Color(0xFF0A0C0E)
+val AmoledSurfaceContainer = Color(0xFF101214)
+val AmoledSurfaceContainerHigh = Color(0xFF181B1E)
+val AmoledSurfaceContainerHighest = Color(0xFF202429)
+val AmoledOutlineVariant = Color(0xFF282D34)

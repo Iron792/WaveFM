@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -84,6 +85,8 @@ class UnifiedRadioController(
     private val failedStationIdsInCycle = LinkedHashSet<String>()
     private var isReleased = false
     private var isNoisyReceiverRegistered = false
+    private var lastOfflineTuneAtMs = 0L
+    private var lastMetadataUpdateAtMs = 0L
 
     private val initialStation = StationRepository.getDefaultStation()
 
@@ -181,7 +184,14 @@ class UnifiedRadioController(
             }
 
             if (resolvedLiveTrack != null) {
-                _state.update { it.copy(liveMetadataTitle = resolvedLiveTrack) }
+                val currentTitle = _state.value.liveMetadataTitle
+                val now = SystemClock.elapsedRealtime()
+                if (resolvedLiveTrack != currentTitle &&
+                    (currentTitle == null || now - lastMetadataUpdateAtMs >= METADATA_THROTTLE_MS)
+                ) {
+                    lastMetadataUpdateAtMs = now
+                    _state.update { it.copy(liveMetadataTitle = resolvedLiveTrack) }
+                }
             }
         }
 
@@ -472,17 +482,23 @@ class UnifiedRadioController(
 
     override fun scrubFrequency(frequencyMhz: Float) {
         runOnMain {
-            if (_state.value.isCurrentStationAm) return@runOnMain
+            val current = _state.value
+            if (current.isCurrentStationAm) return@runOnMain
             val snapped = FmBandConfig.snapFrequency(frequencyMhz)
-            if (_state.value.mode == RadioMode.OFFLINE) {
-                fmTuner.tune(snapped)
+            if (snapped == current.frequencyMhz) return@runOnMain
+            if (current.mode == RadioMode.OFFLINE) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastOfflineTuneAtMs >= SCRUB_TUNE_THROTTLE_MS) {
+                    lastOfflineTuneAtMs = now
+                    fmTuner.tune(snapped)
+                }
             } else {
                 val nearby = StationRepository.findExactOrNearbyInQueue(snapped, toleranceMhz = 0.35f)
-                _state.update { current ->
-                    current.copy(
+                _state.update { latest ->
+                    latest.copy(
                         frequencyMhz = snapped,
-                        currentStation = nearby ?: current.currentStation,
-                        audioQualitySpec = nearby?.bitrateLabel ?: current.audioQualitySpec,
+                        currentStation = nearby ?: latest.currentStation,
+                        audioQualitySpec = nearby?.bitrateLabel ?: latest.audioQualitySpec,
                     )
                 }
             }
@@ -855,5 +871,7 @@ class UnifiedRadioController(
 
     companion object {
         private const val TAG = "UnifiedRadioController"
+        private const val SCRUB_TUNE_THROTTLE_MS = 32L
+        private const val METADATA_THROTTLE_MS = 400L
     }
 }
