@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,46 @@ import com.ironic7.wavefm.model.ImmutableMap
 import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
 
+private val StateSelectorShape = RoundedCornerShape(16.dp)
+private val EmptyPickerCardShape = RoundedCornerShape(18.dp)
+
+@Immutable
+private sealed interface StatePickerListItem {
+    val id: String
+    val contentType: String
+
+    @Immutable
+    data class Header(
+        override val id: String,
+        val isStates: Boolean,
+        val count: Int,
+    ) : StatePickerListItem {
+        override val contentType: String = "header"
+    }
+
+    @Immutable
+    data class StateRow(
+        override val id: String,
+        val name: String,
+        val isAllStates: Boolean,
+        val cardPosition: GroupedCardPosition,
+        val testTag: String,
+    ) : StatePickerListItem {
+        override val contentType: String = "state_row"
+    }
+}
+
+@Immutable
+private data class StatePickerRowTokens(
+    val accentColor: Color,
+    val onAccentColor: Color,
+    val selectedCardColor: Color,
+    val unselectedCardColor: Color,
+    val unselectedBadgeColor: Color,
+    val titleColor: Color,
+    val subtitleColor: Color,
+)
+
 /**
  * Compact contextual state selector bar displayed beneath category chips
  * when the Regional filter is active in the Radio Directory.
@@ -68,17 +109,19 @@ fun StateSelectorBar(
     modifier: Modifier = Modifier,
 ) {
     val isSpecificState = selectedState != IndianStates.ALL_STATES
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val onAccentColor = remember(accentColor) {
+        if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(StateSelectorShape)
             .clickable(onClick = onClick)
             .testTag("state_selector_bar"),
-        shape = RoundedCornerShape(16.dp),
+        shape = StateSelectorShape,
         color = if (isSpecificState) {
             accentColor.copy(alpha = 0.14f)
         } else {
@@ -156,7 +199,7 @@ fun StateSelectorBar(
 
 /**
  * Searchable Material 3 Expressive bottom sheet listing "All States" followed by all 28 Indian States
- * and 8 Union Territories with grouped tonal cards, station count badges, and a Teardrop Fast-Scroller.
+ * and 8 Union Territories in a single flat [LazyColumn] with a draw-phase [material3Scrollbar].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,62 +214,111 @@ fun StatePickerBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     var searchQuery by remember { mutableStateOf("") }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    val onScrubChanged = remember { { fraction: Float? -> scrubFraction = fraction } }
+
+    val colorScheme = MaterialTheme.colorScheme
+    val allStatesSubtitle = stringResource(R.string.state_picker_all_states_subtitle)
+
+    val rowTokens = remember(accentColor, colorScheme) {
+        StatePickerRowTokens(
+            accentColor = accentColor,
+            onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White,
+            selectedCardColor = accentColor.copy(alpha = 0.16f),
+            unselectedCardColor = colorScheme.surfaceContainer,
+            unselectedBadgeColor = colorScheme.surfaceContainerHigh,
+            titleColor = colorScheme.onSurface,
+            subtitleColor = colorScheme.onSurfaceVariant,
+        )
+    }
 
     val trimmed = searchQuery.trim()
-    val showAllStates = remember(trimmed) {
-        trimmed.isEmpty() ||
+    val (pickerItems, fastScrollSections) = remember(trimmed) {
+        val showAllStates = trimmed.isEmpty() ||
             IndianStates.ALL_STATES.contains(trimmed, ignoreCase = true) ||
             "india".contains(trimmed, ignoreCase = true)
-    }
-    val filteredStates = remember(trimmed) {
-        if (trimmed.isEmpty()) {
+        val filteredStates = if (trimmed.isEmpty()) {
             IndianStates.states
         } else {
             IndianStates.states.filter { it.contains(trimmed, ignoreCase = true) }
         }
-    }
-    val filteredUts = remember(trimmed) {
-        if (trimmed.isEmpty()) {
+        val filteredUts = if (trimmed.isEmpty()) {
             IndianStates.unionTerritories
         } else {
             IndianStates.unionTerritories.filter { it.contains(trimmed, ignoreCase = true) }
         }
-    }
-    val hasAnyResult = showAllStates || filteredStates.isNotEmpty() || filteredUts.isNotEmpty()
 
-    // Compute exact LazyColumn indices per leading alphabet letter for TeardropFastScroller
-    val fastScrollSections = remember(showAllStates, filteredStates, filteredUts) {
-        val sections = mutableListOf<FastScrollSection>()
+        val flattened = ArrayList<StatePickerListItem>(
+            (if (showAllStates) 1 else 0) +
+                (if (filteredStates.isNotEmpty()) filteredStates.size + 1 else 0) +
+                (if (filteredUts.isNotEmpty()) filteredUts.size + 1 else 0),
+        )
+        val sections = ArrayList<FastScrollSection>(24)
         val seenLetters = HashSet<String>()
-        var idx = 0
+
         if (showAllStates) {
-            sections += FastScrollSection(letter = "★", listIndex = idx)
-            idx += 1
+            sections += FastScrollSection(letter = "★", listIndex = flattened.size)
+            flattened += StatePickerListItem.StateRow(
+                id = "region_all_states",
+                name = IndianStates.ALL_STATES,
+                isAllStates = true,
+                cardPosition = GroupedCardPosition.SINGLE,
+                testTag = "state_row_all_states",
+            )
         }
+
         if (filteredStates.isNotEmpty()) {
-            idx += 1 // States section header
-            filteredStates.forEach { stateName ->
+            flattened += StatePickerListItem.Header(
+                id = "header_states",
+                isStates = true,
+                count = filteredStates.size,
+            )
+            val stateCount = filteredStates.size
+            for (index in 0 until stateCount) {
+                val stateName = filteredStates[index]
                 val letter = stateName.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                 if (seenLetters.add(letter)) {
-                    sections += FastScrollSection(letter = letter, listIndex = idx)
+                    sections += FastScrollSection(letter = letter, listIndex = flattened.size)
                 }
-                idx += 1
+                flattened += StatePickerListItem.StateRow(
+                    id = "state_$stateName",
+                    name = stateName,
+                    isAllStates = false,
+                    cardPosition = groupedCardPosition(index, stateCount),
+                    testTag = "state_row_${stateName.lowercase().replace(' ', '_')}",
+                )
             }
         }
+
         if (filteredUts.isNotEmpty()) {
-            idx += 1 // UTs section header
-            val utStartIdx = idx
+            flattened += StatePickerListItem.Header(
+                id = "header_uts",
+                isStates = false,
+                count = filteredUts.size,
+            )
             if (seenLetters.add("UT")) {
-                sections += FastScrollSection(letter = "UT", listIndex = utStartIdx)
+                sections += FastScrollSection(letter = "UT", listIndex = flattened.size)
+            }
+            val utCount = filteredUts.size
+            for (index in 0 until utCount) {
+                val utName = filteredUts[index]
+                flattened += StatePickerListItem.StateRow(
+                    id = "ut_$utName",
+                    name = utName,
+                    isAllStates = false,
+                    cardPosition = groupedCardPosition(index, utCount),
+                    testTag = "state_row_${utName.lowercase().replace(' ', '_')}",
+                )
             }
         }
-        sections
+
+        flattened to sections
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -245,7 +337,7 @@ fun StatePickerBottomSheet(
                 Text(
                     text = stringResource(R.string.state_picker_title),
                     style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colorScheme.onSurface,
                 )
                 IconButton(
                     onClick = onDismiss,
@@ -265,7 +357,7 @@ fun StatePickerBottomSheet(
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .height(52.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = colorScheme.surfaceContainerHigh,
                 shadowElevation = 0.dp,
             ) {
                 Row(
@@ -278,7 +370,7 @@ fun StatePickerBottomSheet(
                     Icon(
                         imageVector = Icons.Filled.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
                     Box(
@@ -289,7 +381,7 @@ fun StatePickerBottomSheet(
                             Text(
                                 text = stringResource(R.string.state_picker_search_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -299,7 +391,7 @@ fun StatePickerBottomSheet(
                             onValueChange = { searchQuery = it },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = colorScheme.onSurface,
                             ),
                             cursorBrush = SolidColor(accentColor),
                             modifier = Modifier
@@ -324,19 +416,19 @@ fun StatePickerBottomSheet(
                 }
             }
 
-            if (!hasAnyResult) {
+            if (pickerItems.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 12.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = EmptyPickerCardShape,
+                    color = colorScheme.surfaceContainer,
                     shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = stringResource(R.string.state_picker_empty),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(18.dp),
                     )
                 }
@@ -348,95 +440,76 @@ fun StatePickerBottomSheet(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 20.dp, end = 28.dp, top = 6.dp, bottom = 12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .material3Scrollbar(
+                                state = listState,
+                                thumbColor = accentColor.copy(alpha = 0.65f),
+                                enableScrubbing = true,
+                                onScrubFractionChanged = onScrubChanged,
+                            )
+                            .testTag("state_picker_lazy_list"),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (showAllStates) {
-                            item(key = "region_all_states", contentType = "state_row") {
-                                val onSelectAll = remember(onSelectState) {
-                                    { onSelectState(IndianStates.ALL_STATES) }
+                        items(
+                            items = pickerItems,
+                            key = { it.id },
+                            contentType = { it.contentType },
+                        ) { item ->
+                            when (item) {
+                                is StatePickerListItem.Header -> {
+                                    Text(
+                                        text = stringResource(
+                                            if (item.isStates) {
+                                                R.string.state_picker_section_states
+                                            } else {
+                                                R.string.state_picker_section_uts
+                                            },
+                                            item.count,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            top = if (item.isStates) 12.dp else 14.dp,
+                                            bottom = 6.dp,
+                                            start = 4.dp,
+                                        ),
+                                    )
                                 }
-                                StatePickerRow(
-                                    label = IndianStates.ALL_STATES,
-                                    subtitle = stringResource(R.string.state_picker_all_states_subtitle),
-                                    count = regionalAllStatesCount,
-                                    isSelected = selectedState == IndianStates.ALL_STATES,
-                                    shape = RoundedCornerShape(18.dp),
-                                    accentColor = accentColor,
-                                    onClick = onSelectAll,
-                                    testTag = "state_row_all_states",
-                                )
-                            }
-                        }
 
-                        if (filteredStates.isNotEmpty()) {
-                            item(key = "header_states", contentType = "section_header") {
-                                Text(
-                                    text = stringResource(R.string.state_picker_section_states, filteredStates.size),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp, start = 4.dp),
-                                )
-                            }
-                            itemsIndexed(
-                                items = filteredStates,
-                                key = { _, name -> "state_$name" },
-                                contentType = { _, _ -> "state_row" },
-                            ) { index, stateName ->
-                                val onPick = remember(stateName, onSelectState) {
-                                    { onSelectState(stateName) }
+                                is StatePickerListItem.StateRow -> {
+                                    val onPick = remember(item.name, onSelectState) {
+                                        { onSelectState(item.name) }
+                                    }
+                                    val count = if (item.isAllStates) {
+                                        regionalAllStatesCount
+                                    } else {
+                                        stateStationCounts[item.name] ?: 0
+                                    }
+                                    StatePickerRow(
+                                        label = item.name,
+                                        subtitle = if (item.isAllStates) allStatesSubtitle else null,
+                                        count = count,
+                                        isSelected = selectedState == item.name,
+                                        shape = groupedCardShape(item.cardPosition),
+                                        tokens = rowTokens,
+                                        onClick = onPick,
+                                        testTag = item.testTag,
+                                    )
                                 }
-                                StatePickerRow(
-                                    label = stateName,
-                                    subtitle = null,
-                                    count = stateStationCounts[stateName] ?: 0,
-                                    isSelected = selectedState == stateName,
-                                    shape = groupedCardShape(index, filteredStates.size),
-                                    accentColor = accentColor,
-                                    onClick = onPick,
-                                    testTag = "state_row_${stateName.lowercase().replace(' ', '_')}",
-                                )
-                            }
-                        }
-
-                        if (filteredUts.isNotEmpty()) {
-                            item(key = "header_uts", contentType = "section_header") {
-                                Text(
-                                    text = stringResource(R.string.state_picker_section_uts, filteredUts.size),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp),
-                                )
-                            }
-                            itemsIndexed(
-                                items = filteredUts,
-                                key = { _, name -> "ut_$name" },
-                                contentType = { _, _ -> "state_row" },
-                            ) { index, utName ->
-                                val onPick = remember(utName, onSelectState) {
-                                    { onSelectState(utName) }
-                                }
-                                StatePickerRow(
-                                    label = utName,
-                                    subtitle = null,
-                                    count = stateStationCounts[utName] ?: 0,
-                                    isSelected = selectedState == utName,
-                                    shape = groupedCardShape(index, filteredUts.size),
-                                    accentColor = accentColor,
-                                    onClick = onPick,
-                                    testTag = "state_row_${utName.lowercase().replace(' ', '_')}",
-                                )
                             }
                         }
                     }
 
-                    TeardropFastScroller(
-                        sections = fastScrollSections,
-                        listState = listState,
-                        accentColor = accentColor,
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
+                    if (scrubFraction != null && fastScrollSections.size >= 3) {
+                        ScrollbarScrubLetterOverlay(
+                            scrubFraction = scrubFraction,
+                            sections = fastScrollSections,
+                            accentColor = accentColor,
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
                 }
             }
         }
@@ -450,12 +523,10 @@ private fun StatePickerRow(
     count: Int,
     isSelected: Boolean,
     shape: RoundedCornerShape,
-    accentColor: Color,
+    tokens: StatePickerRowTokens,
     onClick: () -> Unit,
     testTag: String,
 ) {
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -464,11 +535,7 @@ private fun StatePickerRow(
             .clickable(onClick = onClick)
             .testTag(testTag),
         shape = shape,
-        color = if (isSelected) {
-            accentColor.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
+        color = if (isSelected) tokens.selectedCardColor else tokens.unselectedCardColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
@@ -488,7 +555,7 @@ private fun StatePickerRow(
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = null,
-                        tint = accentColor,
+                        tint = tokens.accentColor,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -496,7 +563,7 @@ private fun StatePickerRow(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = tokens.titleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -504,7 +571,7 @@ private fun StatePickerRow(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.subtitleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -517,21 +584,13 @@ private fun StatePickerRow(
             if (count > 0) {
                 Surface(
                     shape = CircleShape,
-                    color = if (isSelected) {
-                        accentColor
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
+                    color = if (isSelected) tokens.accentColor else tokens.unselectedBadgeColor,
                     shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = count.toString(),
                         style = FrequencyMonoLabelStyle,
-                        color = if (isSelected) {
-                            onAccentColor
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = if (isSelected) tokens.onAccentColor else tokens.subtitleColor,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                     )

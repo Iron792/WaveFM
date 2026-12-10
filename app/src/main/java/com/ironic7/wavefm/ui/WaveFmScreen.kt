@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,11 +39,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -109,6 +109,7 @@ import com.ironic7.wavefm.ui.components.SleepTimerBottomSheet
 import com.ironic7.wavefm.ui.components.StatePickerBottomSheet
 import com.ironic7.wavefm.ui.components.StreamInfoBottomSheet
 import com.ironic7.wavefm.ui.components.WaveFmLoader
+import com.ironic7.wavefm.ui.components.material3Scrollbar
 import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.screens.SettingsScreen
 import com.ironic7.wavefm.ui.screens.StationsScreen
@@ -330,7 +331,7 @@ fun WaveFmScreen(
                     isSelected = uiState.activeTab == WaveFmTab.STATIONS,
                 ) {
                     StationsScreen(
-                        stationGroups = uiState.stationGroups,
+                        stationItems = uiState.stationItems,
                         fastScrollSections = uiState.fastScrollSections,
                         totalStationCount = uiState.filteredStations.items.size,
                         currentStationId = radio.currentStation?.id,
@@ -676,137 +677,224 @@ private fun TunerTabContent(
         contentAlignment = Alignment.TopCenter,
     ) {
         val isCompactHeight = maxHeight < 600.dp
-        val columnModifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 520.dp)
-            .then(if (isCompactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp)
-
-        Column(
-            modifier = columnModifier,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // 1. Clean centered WaveFM brand header (open & airy)
-            PlayerTopHeader(
-                formattedSleepTimer = formattedSleepTimer,
-                accentColor = activeAccent,
-                isDarkSurface = isDarkSurface,
-                onOpenSleepTimer = onOpenSleepTimer,
+        val amLockedHint = if (radio.isCurrentStationAm) {
+            stringResource(
+                R.string.am_slider_locked_hint,
+                radio.currentStation?.frequencyLabel.orEmpty(),
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 2. Spacious 24.dp rounded Hero Tuner Card
-            val cardModifier = if (isCompactHeight) {
-                Modifier
-                    .fillMaxWidth()
-                    .height(228.dp)
+        } else {
+            null
+        }
+        val qualityLabel = radio.audioQualitySpec
+            ?: if (radio.mode == RadioMode.OFFLINE) {
+                stringResource(R.string.quality_fm_hardware)
             } else {
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = true)
+                radio.currentStation?.bitrateLabel ?: stringResource(R.string.online_stream_badge)
             }
-            HeroTunerCard(
-                radio = radio,
-                palette = palette,
-                activeAccent = activeAccent,
-                isDarkSurface = isDarkSurface,
-                onSwitchToOnline = onSwitchToOnline,
-                onRetryStream = onRetryStream,
-                onFrequencyClick = onOpenJumpFrequency,
-                isActive = isTabVisible,
-                modifier = cardModifier,
-            )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 3. Sleek Frequency Tuner Slider (87.5 .. 108.0 MHz; locked for AM)
-            val amLockedHint = if (radio.isCurrentStationAm) {
-                stringResource(
-                    R.string.am_slider_locked_hint,
-                    radio.currentStation?.frequencyLabel.orEmpty(),
-                )
-            } else {
-                null
-            }
-            SleekFrequencySlider(
-                frequencyMhz = radio.frequencyMhz,
-                accentColor = activeAccent,
-                isDarkSurface = isDarkSurface,
-                enabled = radio.isFmSliderEnabled,
-                disabledHint = amLockedHint,
-                onScrub = onFrequencyScrub,
-                onCommit = onFrequencyCommit,
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 4. Centered Station Title & Clean 1-2 line Subtitle
-            CenteredStationInfo(
-                radio = radio,
-                isDarkSurface = isDarkSurface,
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // 5. Material 3 Expressive 3-Button Playback Row (Prev | 136x60dp Morphing Pill | Next)
-            PlayerTransportRow(
-                mode = radio.mode,
-                isPlaying = radio.isPlaying,
-                isBuffering = radio.isBuffering,
-                accentColor = activeAccent,
-                isDarkSurface = isDarkSurface,
-                onPreviousOrSeekDown = onPreviousOrSeekDown,
-                onTogglePlayPause = onTogglePlayPause,
-                onNextOrSeekUp = onNextOrSeekUp,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 6. Inline Volume Slider synced with AudioManager.STREAM_MUSIC
-            InlineVolumeSlider(
-                volumeFraction = volumeFraction,
-                accentColor = activeAccent,
-                isDarkSurface = isDarkSurface,
-                onVolumeChanged = onVolumeChanged,
-            )
-
-            // 7. Monospace Audio Quality / Codec Readout tucked below volume slider
-            val qualityLabel = radio.audioQualitySpec
-                ?: if (radio.mode == RadioMode.OFFLINE) {
-                    stringResource(R.string.quality_fm_hardware)
-                } else {
-                    radio.currentStation?.bitrateLabel ?: stringResource(R.string.online_stream_badge)
-                }
-            Text(
-                text = qualityLabel,
-                style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
-                color = if (isDarkSurface) {
-                    Color.White.copy(alpha = 0.50f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (isCompactHeight) {
+            val compactListState = rememberLazyListState()
+            LazyColumn(
+                state = compactListState,
                 modifier = Modifier
-                    .padding(top = 2.dp, bottom = 10.dp)
-                    .testTag("audio_quality_badge"),
-            )
+                    .fillMaxSize()
+                    .widthIn(max = 520.dp)
+                    .material3Scrollbar(
+                        state = compactListState,
+                        thumbColor = activeAccent.copy(alpha = 0.65f),
+                        enableScrubbing = false,
+                    ),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                item(key = "tuner_header", contentType = "header") {
+                    PlayerTopHeader(
+                        formattedSleepTimer = formattedSleepTimer,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onOpenSleepTimer = onOpenSleepTimer,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+                item(key = "tuner_hero", contentType = "tuner_card") {
+                    HeroTunerCard(
+                        radio = radio,
+                        palette = palette,
+                        activeAccent = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onSwitchToOnline = onSwitchToOnline,
+                        onRetryStream = onRetryStream,
+                        onFrequencyClick = onOpenJumpFrequency,
+                        isActive = isTabVisible,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(228.dp),
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "tuner_controls", contentType = "tuner_controls") {
+                    SleekFrequencySlider(
+                        frequencyMhz = radio.frequencyMhz,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        enabled = radio.isFmSliderEnabled,
+                        disabledHint = amLockedHint,
+                        onScrub = onFrequencyScrub,
+                        onCommit = onFrequencyCommit,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    CenteredStationInfo(
+                        radio = radio,
+                        isDarkSurface = isDarkSurface,
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    PlayerTransportRow(
+                        mode = radio.mode,
+                        isPlaying = radio.isPlaying,
+                        isBuffering = radio.isBuffering,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onPreviousOrSeekDown = onPreviousOrSeekDown,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onNextOrSeekUp = onNextOrSeekUp,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    InlineVolumeSlider(
+                        volumeFraction = volumeFraction,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onVolumeChanged = onVolumeChanged,
+                    )
+                    Text(
+                        text = qualityLabel,
+                        style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                        color = if (isDarkSurface) {
+                            Color.White.copy(alpha = 0.50f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(top = 2.dp, bottom = 10.dp)
+                            .testTag("audio_quality_badge"),
+                    )
+                    CompactTunerUtilityRow(
+                        mode = radio.mode,
+                        isStreamInfoOpen = isStreamInfoOpen,
+                        isFavorite = isCurrentFavorite,
+                        isSleepTimerActive = isSleepTimerActive,
+                        accentColor = activeAccent,
+                        isDarkSurface = isDarkSurface,
+                        onToggleMode = onToggleMode,
+                        onOpenStreamInfo = onOpenStreamInfo,
+                        onToggleFavorite = onToggleCurrentFavorite,
+                        onOpenSleepTimer = onOpenSleepTimer,
+                        onShuffleStation = onShuffleStation,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 520.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PlayerTopHeader(
+                    formattedSleepTimer = formattedSleepTimer,
+                    accentColor = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                )
 
-            // 8. Compact 5-Icon Utility Row (Online/Offline | Info | Favorite | Timer | Shuffle)
-            CompactTunerUtilityRow(
-                mode = radio.mode,
-                isStreamInfoOpen = isStreamInfoOpen,
-                isFavorite = isCurrentFavorite,
-                isSleepTimerActive = isSleepTimerActive,
-                accentColor = activeAccent,
-                isDarkSurface = isDarkSurface,
-                onToggleMode = onToggleMode,
-                onOpenStreamInfo = onOpenStreamInfo,
-                onToggleFavorite = onToggleCurrentFavorite,
-                onOpenSleepTimer = onOpenSleepTimer,
-                onShuffleStation = onShuffleStation,
-            )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                HeroTunerCard(
+                    radio = radio,
+                    palette = palette,
+                    activeAccent = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    onSwitchToOnline = onSwitchToOnline,
+                    onRetryStream = onRetryStream,
+                    onFrequencyClick = onOpenJumpFrequency,
+                    isActive = isTabVisible,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = true),
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SleekFrequencySlider(
+                    frequencyMhz = radio.frequencyMhz,
+                    accentColor = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    enabled = radio.isFmSliderEnabled,
+                    disabledHint = amLockedHint,
+                    onScrub = onFrequencyScrub,
+                    onCommit = onFrequencyCommit,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                CenteredStationInfo(
+                    radio = radio,
+                    isDarkSurface = isDarkSurface,
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                PlayerTransportRow(
+                    mode = radio.mode,
+                    isPlaying = radio.isPlaying,
+                    isBuffering = radio.isBuffering,
+                    accentColor = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    onPreviousOrSeekDown = onPreviousOrSeekDown,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onNextOrSeekUp = onNextOrSeekUp,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                InlineVolumeSlider(
+                    volumeFraction = volumeFraction,
+                    accentColor = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    onVolumeChanged = onVolumeChanged,
+                )
+
+                Text(
+                    text = qualityLabel,
+                    style = FrequencyMonoLabelStyle.copy(fontSize = 11.sp),
+                    color = if (isDarkSurface) {
+                        Color.White.copy(alpha = 0.50f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(top = 2.dp, bottom = 10.dp)
+                        .testTag("audio_quality_badge"),
+                )
+
+                CompactTunerUtilityRow(
+                    mode = radio.mode,
+                    isStreamInfoOpen = isStreamInfoOpen,
+                    isFavorite = isCurrentFavorite,
+                    isSleepTimerActive = isSleepTimerActive,
+                    accentColor = activeAccent,
+                    isDarkSurface = isDarkSurface,
+                    onToggleMode = onToggleMode,
+                    onOpenStreamInfo = onOpenStreamInfo,
+                    onToggleFavorite = onToggleCurrentFavorite,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onShuffleStation = onShuffleStation,
+                )
+            }
         }
     }
 }

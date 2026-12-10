@@ -18,6 +18,8 @@ import com.ironic7.wavefm.model.RadioControllerState
 import com.ironic7.wavefm.model.RadioMode
 import com.ironic7.wavefm.model.RadioStation
 import com.ironic7.wavefm.ui.components.FastScrollSection
+import com.ironic7.wavefm.ui.components.GroupedCardPosition
+import com.ironic7.wavefm.ui.components.groupedCardPosition
 import com.ironic7.wavefm.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +62,30 @@ data class StationGroupSection(
 )
 
 @Immutable
+sealed interface StationListItem {
+    val id: String
+    val contentType: String
+
+    @Immutable
+    data class Header(
+        override val id: String,
+        val kind: StationGroupKind,
+        val isFirstGroup: Boolean,
+    ) : StationListItem {
+        override val contentType: String = "header"
+    }
+
+    @Immutable
+    data class StationRow(
+        override val id: String,
+        val station: RadioStation,
+        val cardPosition: GroupedCardPosition,
+    ) : StationListItem {
+        override val contentType: String = "station"
+    }
+}
+
+@Immutable
 data class WaveFmUiState(
     val radio: RadioControllerState = RadioControllerState(),
     val activeTab: WaveFmTab = WaveFmTab.TUNER,
@@ -70,6 +96,7 @@ data class WaveFmUiState(
     val sleepTimerRemainingSeconds: Int? = null,
     val filteredStations: ImmutableList<RadioStation> = ImmutableList(StationRepository.fallbackStations),
     val stationGroups: ImmutableList<StationGroupSection> = ImmutableList(),
+    val stationItems: ImmutableList<StationListItem> = ImmutableList(),
     val fastScrollSections: ImmutableList<FastScrollSection> = ImmutableList(),
     val favoriteCount: Int = 0,
     val favoriteStationIds: ImmutableSet<String> = ImmutableSet(),
@@ -124,6 +151,7 @@ private data class LoadingStatusSnapshot(
 private data class StationDirectorySnapshot(
     val filteredStations: ImmutableList<RadioStation>,
     val stationGroups: ImmutableList<StationGroupSection>,
+    val stationItems: ImmutableList<StationListItem>,
     val fastScrollSections: ImmutableList<FastScrollSection>,
     val favoriteCount: Int,
     val favoriteStationIds: ImmutableSet<String>,
@@ -245,11 +273,13 @@ class WaveFmViewModel(
             selectedRegion = selectedRegionValue,
             searchQuery = trimmedQuery,
         )
+        val precomputedItems = flattenStationGroups(precomputedGroups)
         val precomputedFastScroll = buildFastScrollSections(precomputedGroups)
 
         StationDirectorySnapshot(
             filteredStations = ImmutableList(filtered),
             stationGroups = ImmutableList(precomputedGroups),
+            stationItems = ImmutableList(precomputedItems),
             fastScrollSections = ImmutableList(precomputedFastScroll),
             favoriteCount = favoriteCount,
             favoriteStationIds = ImmutableSet(favIds),
@@ -292,6 +322,7 @@ class WaveFmViewModel(
             volumeFraction = volumeMonitor.volumeFraction.value,
             filteredStations = ImmutableList(StationRepository.stations),
             stationGroups = ImmutableList(initialGroups),
+            stationItems = ImmutableList(flattenStationGroups(initialGroups)),
             fastScrollSections = ImmutableList(buildFastScrollSections(initialGroups)),
             favoriteCount = StationRepository.stations.count {
                 it.id in StationRepository.defaultFavoriteIds
@@ -670,6 +701,7 @@ class WaveFmViewModel(
             sleepTimerRemainingSeconds = utility.sleepTimerRemainingSeconds,
             filteredStations = directory.filteredStations,
             stationGroups = directory.stationGroups,
+            stationItems = directory.stationItems,
             fastScrollSections = directory.fastScrollSections,
             favoriteCount = directory.favoriteCount,
             favoriteStationIds = directory.favoriteStationIds,
@@ -752,6 +784,32 @@ class WaveFmViewModel(
             val sorted = filtered.sortedBy { it.name.lowercase(Locale.US) }
             listOf(StationGroupSection("filtered", StationGroupKind.MATCHING, ImmutableList(sorted)))
         }
+    }
+
+    private fun flattenStationGroups(
+        groups: List<StationGroupSection>,
+    ): List<StationListItem> {
+        if (groups.isEmpty()) return emptyList()
+        val capacity = groups.sumOf { it.stations.items.size + 1 }
+        val flattened = ArrayList<StationListItem>(capacity)
+        groups.forEachIndexed { groupIdx, group ->
+            flattened += StationListItem.Header(
+                id = "header_${group.id}",
+                kind = group.kind,
+                isFirstGroup = groupIdx == 0,
+            )
+            val stations = group.stations.items
+            val count = stations.size
+            for (index in 0 until count) {
+                val station = stations[index]
+                flattened += StationListItem.StationRow(
+                    id = "${group.id}_${station.id}",
+                    station = station,
+                    cardPosition = groupedCardPosition(index, count),
+                )
+            }
+        }
+        return flattened
     }
 
     private fun buildFastScrollSections(

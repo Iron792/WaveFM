@@ -5,8 +5,8 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -19,8 +19,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -81,18 +83,52 @@ import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+@Immutable
+enum class GroupedCardPosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM,
+}
+
+private val SingleGroupedCardShape = RoundedCornerShape(18.dp)
+private val TopGroupedCardShape = RoundedCornerShape(
+    topStart = 18.dp,
+    topEnd = 18.dp,
+    bottomStart = 4.dp,
+    bottomEnd = 4.dp,
+)
+private val MiddleGroupedCardShape = RoundedCornerShape(4.dp)
+private val BottomGroupedCardShape = RoundedCornerShape(
+    topStart = 4.dp,
+    topEnd = 4.dp,
+    bottomStart = 18.dp,
+    bottomEnd = 18.dp,
+)
+
+fun groupedCardPosition(index: Int, count: Int): GroupedCardPosition {
+    if (count <= 1) return GroupedCardPosition.SINGLE
+    return when (index) {
+        0 -> GroupedCardPosition.TOP
+        count - 1 -> GroupedCardPosition.BOTTOM
+        else -> GroupedCardPosition.MIDDLE
+    }
+}
+
+fun groupedCardShape(position: GroupedCardPosition): RoundedCornerShape = when (position) {
+    GroupedCardPosition.SINGLE -> SingleGroupedCardShape
+    GroupedCardPosition.TOP -> TopGroupedCardShape
+    GroupedCardPosition.MIDDLE -> MiddleGroupedCardShape
+    GroupedCardPosition.BOTTOM -> BottomGroupedCardShape
+}
+
 /**
  * Grouped Material 3 Expressive card corner radius helper:
  * 18.dp outer corners for first/last item in a group, 4.dp inner corners for adjacent siblings.
+ * Returns pre-allocated static [RoundedCornerShape] singletons for zero allocation during scroll.
  */
-fun groupedCardShape(index: Int, count: Int): RoundedCornerShape {
-    if (count <= 1) return RoundedCornerShape(18.dp)
-    return when (index) {
-        0 -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
-        count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-        else -> RoundedCornerShape(4.dp)
-    }
-}
+fun groupedCardShape(index: Int, count: Int): RoundedCornerShape =
+    groupedCardShape(groupedCardPosition(index, count))
 
 /**
  * Prominent Material 3 Expressive Stadium / Pill Play-Pause button (148.dp x 64.dp).
@@ -307,36 +343,51 @@ fun MorphingControlButton(
 }
 
 /**
- * Spring-driven one-way right Swipe-to-Tune wrapper for grouped station cards.
- * Reveals an accent "Tune In" surface progressively as the user drags right,
- * triggers a crisp haptic tick at the threshold, and springs back smoothly.
+ * Ultra-lightweight one-way right Swipe-to-Tune wrapper for grouped station cards.
+ *
+ * Uses Compose Foundation's orientation-locked [Orientation.Horizontal] [draggable] modifier
+ * so vertical [LazyColumn] flings pass straight through at 120Hz–144Hz with zero velocity
+ * competition, zero per-row [Animatable] allocation at rest, and GPU-only [graphicsLayer]
+ * translation when actually swiped.
  */
 @Composable
 fun SwipeToTuneStationCard(
     shape: Shape,
     accentColor: Color,
+    onAccentColor: Color,
     onSwipeTune: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val offsetX = remember { Animatable(0f) }
-
     val thresholdPx = remember(density) { with(density) { 78.dp.toPx() } }
     val maxDragPx = remember(density) { with(density) { 124.dp.toPx() } }
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
-    val isSwiping by remember { derivedStateOf { offsetX.value > 0.5f } }
+
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var thresholdCrossed by remember { mutableStateOf(false) }
+
+    val draggableState = rememberDraggableState { delta ->
+        val next = (dragOffsetPx + delta).coerceIn(0f, maxDragPx)
+        if (next != dragOffsetPx) {
+            dragOffsetPx = next
+            if (!thresholdCrossed && next >= thresholdPx) {
+                thresholdCrossed = true
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            } else if (thresholdCrossed && next < thresholdPx * 0.82f) {
+                thresholdCrossed = false
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape),
     ) {
-        // Only compose the "Tune In" reveal layer when actively dragged (dragOffset > 0f)
-        // so it can never bleed behind active or translucent cards at rest.
-        if (isSwiping) {
+        // Only compose the "Tune In" reveal layer when actively dragged (dragOffsetPx > 0.5f)
+        // so it can never bleed behind active cards or add draw cost at rest.
+        if (dragOffsetPx > 0.5f) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -347,7 +398,7 @@ fun SwipeToTuneStationCard(
                     modifier = Modifier
                         .padding(horizontal = 18.dp)
                         .graphicsLayer {
-                            val progress = (offsetX.value / thresholdPx).coerceIn(0f, 1f)
+                            val progress = (dragOffsetPx / thresholdPx).coerceIn(0f, 1f)
                             alpha = 0.35f + 0.65f * progress
                             val scale = 0.85f + 0.15f * progress
                             scaleX = scale
@@ -372,66 +423,44 @@ fun SwipeToTuneStationCard(
             }
         }
 
-        // Foreground draggable card surface — layout-phase offset avoids recompositions during drag
+        // Foreground card surface — GPU translationX avoids layout passes during swipe
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(onSwipeTune) {
-                    var thresholdCrossed = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            thresholdCrossed = false
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            val next = (offsetX.value + dragAmount).coerceIn(0f, maxDragPx)
-                            if (next > 0f || offsetX.value > 0f) {
-                                change.consume()
-                                scope.launch {
-                                    offsetX.snapTo(next)
-                                }
-                                if (!thresholdCrossed && next >= thresholdPx) {
-                                    thresholdCrossed = true
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                } else if (thresholdCrossed && next < thresholdPx * 0.82f) {
-                                    thresholdCrossed = false
-                                }
+                .graphicsLayer { translationX = dragOffsetPx }
+                .draggable(
+                    state = draggableState,
+                    orientation = Orientation.Horizontal,
+                    startDragImmediately = false,
+                    onDragStarted = {
+                        thresholdCrossed = false
+                    },
+                    onDragStopped = {
+                        val currentOffset = dragOffsetPx
+                        if (currentOffset >= thresholdPx) {
+                            val confirmHaptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HapticFeedbackConstants.CONFIRM
+                            } else {
+                                HapticFeedbackConstants.LONG_PRESS
                             }
-                        },
-                        onDragEnd = {
-                            val shouldTune = offsetX.value >= thresholdPx
-                            if (shouldTune) {
-                                val confirmHaptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    HapticFeedbackConstants.CONFIRM
-                                } else {
-                                    HapticFeedbackConstants.LONG_PRESS
-                                }
-                                view.performHapticFeedback(confirmHaptic)
-                                onSwipeTune()
+                            view.performHapticFeedback(confirmHaptic)
+                            onSwipeTune()
+                        }
+                        if (currentOffset > 0f) {
+                            animate(
+                                initialValue = currentOffset,
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            ) { value, _ ->
+                                dragOffsetPx = value
                             }
-                            scope.launch {
-                                offsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
-                                offsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                },
+                        }
+                        thresholdCrossed = false
+                    },
+                ),
             content = content,
         )
     }

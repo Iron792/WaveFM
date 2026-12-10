@@ -68,6 +68,7 @@ import com.ironic7.wavefm.ui.WaveFmViewModel
 import com.ironic7.wavefm.ui.components.InlineVolumeSlider
 import com.ironic7.wavefm.ui.components.WaveFmLoader
 import com.ironic7.wavefm.ui.components.groupedCardShape
+import com.ironic7.wavefm.ui.components.material3Scrollbar
 import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.theme.AppThemeMode
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
@@ -105,10 +106,17 @@ fun SettingsScreen(
     val isUrlValid = WaveFmViewModel.isValidStreamUrl(customUrl)
     val showInlineUrlError = customUrl.isNotBlank() && !isUrlValid
     val canSubmitStream = isNameValid && isUrlValid
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val onAccentColor = remember(accentColor) {
+        if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    }
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = onAccentColor,
+        checkedTrackColor = accentColor,
+    )
     val amoledToggleEnabled = themeMode != AppThemeMode.LIGHT
     val showDynamicColorRow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val appearanceRowCount = if (showDynamicColorRow) 3 else 2
+    val openThemeDialog = remember { { showThemeDialog = true } }
 
     val themeModeLabel = stringResource(
         when (themeMode) {
@@ -153,6 +161,11 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 620.dp)
+                    .material3Scrollbar(
+                        state = listState,
+                        thumbColor = accentColor.copy(alpha = 0.65f),
+                        enableScrubbing = true,
+                    )
                     .testTag("settings_list"),
                 contentPadding = PaddingValues(
                     start = 20.dp,
@@ -163,7 +176,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 // Section 1: Appearance
-                item(key = "header_appearance", contentType = "section_header") {
+                item(key = "header_appearance", contentType = "header") {
                     SettingsSectionHeader(
                         title = stringResource(R.string.settings_section_appearance),
                         accentColor = accentColor,
@@ -171,19 +184,19 @@ fun SettingsScreen(
                     )
                 }
 
-                item(key = "row_theme_mode", contentType = "clickable_row") {
+                item(key = "row_theme_mode", contentType = "settings_group") {
                     SettingsClickableRow(
                         title = stringResource(R.string.settings_theme_mode),
                         subtitle = themeModeLabel,
                         shape = groupedCardShape(0, appearanceRowCount),
                         accentColor = accentColor,
                         trailingText = themeModeLabel,
-                        onClick = { showThemeDialog = true },
+                        onClick = openThemeDialog,
                         testTag = "theme_mode_picker_row",
                     )
                 }
 
-                item(key = "row_amoled_black", contentType = "toggle_row") {
+                item(key = "row_amoled_black", contentType = "settings_group") {
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_amoled_title),
                         subtitle = stringResource(
@@ -196,21 +209,21 @@ fun SettingsScreen(
                         checked = amoledBlack,
                         enabled = amoledToggleEnabled,
                         shape = groupedCardShape(1, appearanceRowCount),
-                        accentColor = accentColor,
+                        switchColors = switchColors,
                         onCheckedChange = onAmoledBlackToggled,
                         testTag = "amoled_black_switch",
                     )
                 }
 
                 if (showDynamicColorRow) {
-                    item(key = "row_dynamic_color", contentType = "toggle_row") {
+                    item(key = "row_dynamic_color", contentType = "settings_group") {
                         SettingsSwitchRow(
                             title = stringResource(R.string.settings_dynamic_color_title),
                             subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
                             checked = dynamicColor,
                             enabled = true,
                             shape = groupedCardShape(2, appearanceRowCount),
-                            accentColor = accentColor,
+                            switchColors = switchColors,
                             onCheckedChange = onDynamicColorToggled,
                             testTag = "dynamic_color_switch",
                         )
@@ -218,14 +231,14 @@ fun SettingsScreen(
                 }
 
                 // Section 2: Regional Radio
-                item(key = "header_region", contentType = "section_header") {
+                item(key = "header_region", contentType = "header") {
                     SettingsSectionHeader(
                         title = stringResource(R.string.settings_section_region),
                         accentColor = accentColor,
                     )
                 }
 
-                item(key = "row_default_state", contentType = "clickable_row") {
+                item(key = "row_default_state", contentType = "settings_group") {
                     SettingsClickableRow(
                         title = stringResource(R.string.settings_region_title),
                         subtitle = stringResource(R.string.settings_region_subtitle),
@@ -239,14 +252,14 @@ fun SettingsScreen(
                 }
 
                 // Section 3: Audio & Timer
-                item(key = "header_audio", contentType = "section_header") {
+                item(key = "header_audio", contentType = "header") {
                     SettingsSectionHeader(
                         title = stringResource(R.string.settings_section_audio),
                         accentColor = accentColor,
                     )
                 }
 
-                item(key = "row_volume", contentType = "volume_card") {
+                item(key = "row_volume", contentType = "settings_group") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = groupedCardShape(0, 2),
@@ -283,7 +296,7 @@ fun SettingsScreen(
                     }
                 }
 
-                item(key = "row_sleep_timer", contentType = "clickable_row") {
+                item(key = "row_sleep_timer", contentType = "settings_group") {
                     SettingsClickableRow(
                         title = stringResource(R.string.settings_sleep_timer_row_title),
                         subtitle = formattedSleepTimer?.let {
@@ -299,14 +312,14 @@ fun SettingsScreen(
                 }
 
                 // Section 4: Custom Stream & Hardware
-                item(key = "header_streams", contentType = "section_header") {
+                item(key = "header_streams", contentType = "header") {
                     SettingsSectionHeader(
                         title = stringResource(R.string.settings_section_streams),
                         accentColor = accentColor,
                     )
                 }
 
-                item(key = "card_custom_stream", contentType = "custom_stream_card") {
+                item(key = "card_custom_stream", contentType = "settings_group") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = groupedCardShape(0, 2),
@@ -457,7 +470,7 @@ fun SettingsScreen(
                     }
                 }
 
-                item(key = "card_hardware_diagnostics", contentType = "hardware_card") {
+                item(key = "card_hardware_diagnostics", contentType = "settings_group") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = groupedCardShape(1, 2),
@@ -645,12 +658,10 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     enabled: Boolean,
     shape: RoundedCornerShape,
-    accentColor: Color,
+    switchColors: androidx.compose.material3.SwitchColors,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
 ) {
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -689,10 +700,7 @@ private fun SettingsSwitchRow(
                 checked = checked,
                 enabled = enabled,
                 onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = onAccentColor,
-                    checkedTrackColor = accentColor,
-                ),
+                colors = switchColors,
                 modifier = Modifier.testTag(testTag),
             )
         }
