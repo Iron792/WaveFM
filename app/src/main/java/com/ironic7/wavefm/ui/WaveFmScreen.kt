@@ -95,6 +95,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.ironic7.wavefm.R
 import com.ironic7.wavefm.audio.GenrePalette
 import com.ironic7.wavefm.audio.StationArtworkGenerator
@@ -150,6 +153,8 @@ fun WaveFmScreen(
     onRefreshStations: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isAppResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val snackbarHostState = remember { SnackbarHostState() }
     val stationsListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
@@ -306,7 +311,7 @@ fun WaveFmScreen(
                         isCurrentFavorite = uiState.isCurrentFavorite,
                         isSleepTimerActive = uiState.isSleepTimerActive,
                         isStreamInfoOpen = uiState.showStreamInfoSheet,
-                        isTabVisible = uiState.activeTab == WaveFmTab.TUNER,
+                        isTabVisible = uiState.activeTab == WaveFmTab.TUNER && isAppResumed,
                         palette = palette,
                         activeAccent = activeAccent,
                         isDarkSurface = isDarkSurface,
@@ -353,7 +358,7 @@ fun WaveFmScreen(
                         onQuickSwipeTune = onSelectStation,
                         onToggleFavorite = onToggleStationFavorite,
                         listState = stationsListState,
-                        isTabVisible = uiState.activeTab == WaveFmTab.STATIONS,
+                        isTabVisible = uiState.activeTab == WaveFmTab.STATIONS && isAppResumed,
                     )
                 }
 
@@ -691,6 +696,19 @@ private fun TunerTabContent(
             } else {
                 radio.currentStation?.bitrateLabel ?: stringResource(R.string.online_stream_badge)
             }
+        val stationTitle = radio.currentStation?.name
+            ?: stringResource(R.string.offline_manual_frequency_title)
+        val stationSubtitle = if (radio.mode == RadioMode.ONLINE) {
+            radio.liveMetadataTitle ?: radio.currentStation?.displaySubtitle.orEmpty()
+        } else {
+            radio.currentStation?.displaySubtitle ?: stringResource(
+                if (radio.offlineStatus.isHeadsetAntennaConnected) {
+                    R.string.offline_headset_connected
+                } else {
+                    R.string.offline_headset_disconnected
+                }
+            )
+        }
 
         if (isCompactHeight) {
             val compactListState = rememberLazyListState()
@@ -744,7 +762,8 @@ private fun TunerTabContent(
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     CenteredStationInfo(
-                        radio = radio,
+                        primaryTitle = stationTitle,
+                        subtitle = stationSubtitle,
                         isDarkSurface = isDarkSurface,
                     )
                     Spacer(modifier = Modifier.height(18.dp))
@@ -840,7 +859,8 @@ private fun TunerTabContent(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 CenteredStationInfo(
-                    radio = radio,
+                    primaryTitle = stationTitle,
+                    subtitle = stationSubtitle,
                     isDarkSurface = isDarkSurface,
                 )
 
@@ -965,24 +985,10 @@ private fun PlayerTopHeader(
 
 @Composable
 private fun CenteredStationInfo(
-    radio: RadioControllerState,
+    primaryTitle: String,
+    subtitle: String,
     isDarkSurface: Boolean,
 ) {
-    val primaryTitle = radio.currentStation?.name
-        ?: stringResource(R.string.offline_manual_frequency_title)
-
-    val subtitle = if (radio.mode == RadioMode.ONLINE) {
-        radio.liveMetadataTitle ?: radio.currentStation?.displaySubtitle.orEmpty()
-    } else {
-        radio.currentStation?.displaySubtitle ?: stringResource(
-            if (radio.offlineStatus.isHeadsetAntennaConnected) {
-                R.string.offline_headset_connected
-            } else {
-                R.string.offline_headset_disconnected
-            }
-        )
-    }
-
     val titleColor = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
     val subtitleColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.70f)
@@ -1031,7 +1037,9 @@ private fun PlayerTransportRow(
 ) {
     val view = LocalView.current
     val primaryIconTint = if (isDarkSurface) Color.White else MaterialTheme.colorScheme.onBackground
-    val playContentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val playContentColor = remember(accentColor) {
+        if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    }
 
     val playInteractionSource = remember { MutableInteractionSource() }
     val isPlayPressed by playInteractionSource.collectIsPressedAsState()
@@ -1252,6 +1260,8 @@ private fun CompactTunerUtilityRow(
     }
 }
 
+private val UtilityChipShape = RoundedCornerShape(12.dp)
+
 @Composable
 private fun CompactUtilityIconButton(
     icon: ImageVector,
@@ -1268,7 +1278,7 @@ private fun CompactUtilityIconButton(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val containerColor by animateColorAsState(
+    val containerColorState = animateColorAsState(
         targetValue = if (isActive) accentColor.copy(alpha = 0.16f) else Color.Transparent,
         animationSpec = tween(durationMillis = 200),
         label = "utilityChipBg",
@@ -1278,13 +1288,12 @@ private fun CompactUtilityIconButton(
         animationSpec = tween(durationMillis = 200),
         label = "utilityChipTint",
     )
-    val chipShape = remember { RoundedCornerShape(12.dp) }
 
     Box(
         modifier = Modifier
             .size(42.dp)
-            .clip(chipShape)
-            .background(containerColor)
+            .clip(UtilityChipShape)
+            .drawBehind { drawRect(containerColorState.value) }
             .clickable(
                 role = Role.Button,
                 onClick = {

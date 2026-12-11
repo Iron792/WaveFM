@@ -74,6 +74,14 @@ import com.ironic7.wavefm.ui.theme.AppThemeMode
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
 import kotlin.math.roundToInt
 
+private val SettingsFieldShape = RoundedCornerShape(12.dp)
+private val ThemeOptionRowShape = RoundedCornerShape(14.dp)
+private val ThemeDialogOptions = listOf(
+    Triple(AppThemeMode.SYSTEM, R.string.theme_system, R.string.settings_theme_system_desc),
+    Triple(AppThemeMode.LIGHT, R.string.theme_light, R.string.settings_theme_light_desc),
+    Triple(AppThemeMode.DARK, R.string.theme_dark, R.string.settings_theme_dark_desc),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -99,13 +107,6 @@ fun SettingsScreen(
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showThemeDialog by remember { mutableStateOf(false) }
-    var customName by remember { mutableStateOf("") }
-    var customUrl by remember { mutableStateOf("") }
-
-    val isNameValid = customName.trim().isNotEmpty()
-    val isUrlValid = WaveFmViewModel.isValidStreamUrl(customUrl)
-    val showInlineUrlError = customUrl.isNotBlank() && !isUrlValid
-    val canSubmitStream = isNameValid && isUrlValid
     val onAccentColor = remember(accentColor) {
         if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
     }
@@ -260,40 +261,13 @@ fun SettingsScreen(
                 }
 
                 item(key = "row_volume", contentType = "settings_group") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                    SettingsVolumeCard(
+                        volumeFraction = volumeFraction,
+                        accentColor = accentColor,
+                        isDarkSurface = isDarkSurface,
                         shape = groupedCardShape(0, 2),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shadowElevation = 0.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_volume_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "${(volumeFraction * 100f).roundToInt()}%",
-                                    style = FrequencyMonoLabelStyle,
-                                    color = accentColor,
-                                )
-                            }
-                            InlineVolumeSlider(
-                                volumeFraction = volumeFraction,
-                                accentColor = accentColor,
-                                isDarkSurface = isDarkSurface,
-                                onVolumeChanged = onVolumeChanged,
-                            )
-                        }
-                    }
+                        onVolumeChanged = onVolumeChanged,
+                    )
                 }
 
                 item(key = "row_sleep_timer", contentType = "settings_group") {
@@ -320,154 +294,13 @@ fun SettingsScreen(
                 }
 
                 item(key = "card_custom_stream", contentType = "settings_group") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                    SettingsCustomStreamCard(
                         shape = groupedCardShape(0, 2),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shadowElevation = 0.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = WaveFmIcons.StreamWaves,
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.custom_stream_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-
-                            OutlinedTextField(
-                                value = customName,
-                                onValueChange = { customName = it },
-                                enabled = !isValidatingCustomStream,
-                                singleLine = true,
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.custom_stream_name_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    focusedBorderColor = accentColor,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                                textStyle = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("custom_stream_name_input"),
-                            )
-
-                            OutlinedTextField(
-                                value = customUrl,
-                                onValueChange = { customUrl = it },
-                                enabled = !isValidatingCustomStream,
-                                singleLine = true,
-                                isError = showInlineUrlError,
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.custom_stream_url_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                supportingText = if (showInlineUrlError) {
-                                    {
-                                        Text(
-                                            text = stringResource(R.string.custom_stream_invalid_url),
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                } else null,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    focusedBorderColor = accentColor,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                                textStyle = FrequencyMonoLabelStyle,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("custom_stream_url_input"),
-                            )
-
-                            FilledTonalButton(
-                                onClick = {
-                                    onAddCustomStream(customName, customUrl) {
-                                        customName = ""
-                                        customUrl = ""
-                                    }
-                                },
-                                enabled = canSubmitStream && !isValidatingCustomStream,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = accentColor,
-                                    contentColor = onAccentColor,
-                                    disabledContainerColor = if (isValidatingCustomStream) {
-                                        accentColor.copy(alpha = 0.85f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    disabledContentColor = if (isValidatingCustomStream) {
-                                        onAccentColor
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    },
-                                ),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .align(Alignment.End)
-                                    .heightIn(min = 42.dp)
-                                    .testTag("custom_stream_submit_button"),
-                            ) {
-                                AnimatedContent(
-                                    targetState = isValidatingCustomStream,
-                                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
-                                    label = "custom_stream_submit_content",
-                                ) { validating ->
-                                    if (validating) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            WaveFmLoader(
-                                                size = 20.dp,
-                                                color = onAccentColor,
-                                                contentDescription = stringResource(R.string.custom_stream_validating),
-                                                modifier = Modifier.testTag("custom_stream_validating_loader"),
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.custom_stream_validating),
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                        }
-                                    } else {
-                                        Text(
-                                            text = stringResource(R.string.custom_stream_add_play),
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        isValidatingCustomStream = isValidatingCustomStream,
+                        onAddCustomStream = onAddCustomStream,
+                    )
                 }
 
                 item(key = "card_hardware_diagnostics", contentType = "settings_group") {
@@ -708,20 +541,223 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
+private fun SettingsVolumeCard(
+    volumeFraction: Float,
+    accentColor: Color,
+    isDarkSurface: Boolean,
+    shape: RoundedCornerShape,
+    onVolumeChanged: (Float) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_volume_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "${(volumeFraction * 100f).roundToInt()}%",
+                    style = FrequencyMonoLabelStyle,
+                    color = accentColor,
+                )
+            }
+            InlineVolumeSlider(
+                volumeFraction = volumeFraction,
+                accentColor = accentColor,
+                isDarkSurface = isDarkSurface,
+                onVolumeChanged = onVolumeChanged,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsCustomStreamCard(
+    shape: RoundedCornerShape,
+    accentColor: Color,
+    onAccentColor: Color,
+    isValidatingCustomStream: Boolean,
+    onAddCustomStream: (String, String, () -> Unit) -> Unit,
+) {
+    // Scoped locally so typing in Custom Stream inputs never recomposes SettingsScreen or sibling rows
+    var customName by remember { mutableStateOf("") }
+    var customUrl by remember { mutableStateOf("") }
+
+    val isNameValid = customName.trim().isNotEmpty()
+    val isUrlValid = WaveFmViewModel.isValidStreamUrl(customUrl)
+    val showInlineUrlError = customUrl.isNotBlank() && !isUrlValid
+    val canSubmitStream = isNameValid && isUrlValid
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = WaveFmIcons.StreamWaves,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.custom_stream_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            OutlinedTextField(
+                value = customName,
+                onValueChange = { customName = it },
+                enabled = !isValidatingCustomStream,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.custom_stream_name_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                shape = SettingsFieldShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_stream_name_input"),
+            )
+
+            OutlinedTextField(
+                value = customUrl,
+                onValueChange = { customUrl = it },
+                enabled = !isValidatingCustomStream,
+                singleLine = true,
+                isError = showInlineUrlError,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.custom_stream_url_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                supportingText = if (showInlineUrlError) {
+                    {
+                        Text(
+                            text = stringResource(R.string.custom_stream_invalid_url),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                } else null,
+                shape = SettingsFieldShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                textStyle = FrequencyMonoLabelStyle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_stream_url_input"),
+            )
+
+            FilledTonalButton(
+                onClick = {
+                    onAddCustomStream(customName, customUrl) {
+                        customName = ""
+                        customUrl = ""
+                    }
+                },
+                enabled = canSubmitStream && !isValidatingCustomStream,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accentColor,
+                    contentColor = onAccentColor,
+                    disabledContainerColor = if (isValidatingCustomStream) {
+                        accentColor.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    disabledContentColor = if (isValidatingCustomStream) {
+                        onAccentColor
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = 42.dp)
+                    .testTag("custom_stream_submit_button"),
+            ) {
+                AnimatedContent(
+                    targetState = isValidatingCustomStream,
+                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+                    label = "custom_stream_submit_content",
+                ) { validating ->
+                    if (validating) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WaveFmLoader(
+                                size = 20.dp,
+                                color = onAccentColor,
+                                contentDescription = stringResource(R.string.custom_stream_validating),
+                                modifier = Modifier.testTag("custom_stream_validating_loader"),
+                            )
+                            Text(
+                                text = stringResource(R.string.custom_stream_validating),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.custom_stream_add_play),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ThemeSelectionDialog(
     currentMode: AppThemeMode,
     accentColor: Color,
     onSelectMode: (AppThemeMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val options = remember {
-        listOf(
-            Triple(AppThemeMode.SYSTEM, R.string.theme_system, R.string.settings_theme_system_desc),
-            Triple(AppThemeMode.LIGHT, R.string.theme_light, R.string.settings_theme_light_desc),
-            Triple(AppThemeMode.DARK, R.string.theme_dark, R.string.settings_theme_dark_desc),
-        )
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -733,12 +769,12 @@ private fun ThemeSelectionDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                options.forEach { (mode, titleRes, descRes) ->
+                ThemeDialogOptions.forEach { (mode, titleRes, descRes) ->
                     val selected = currentMode == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(ThemeOptionRowShape)
                             .clickable(
                                 role = Role.RadioButton,
                                 onClick = { onSelectMode(mode) },

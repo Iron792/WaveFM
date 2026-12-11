@@ -53,6 +53,14 @@ import com.ironic7.wavefm.ui.icons.WaveFmIcons
 import com.ironic7.wavefm.ui.theme.FrequencyMonoLabelStyle
 import kotlinx.coroutines.delay
 
+private val SleepTimerPresets = listOf(
+    15 to R.string.sleep_timer_15m,
+    30 to R.string.sleep_timer_30m,
+    45 to R.string.sleep_timer_45m,
+    60 to R.string.sleep_timer_60m,
+    0 to R.string.sleep_timer_off,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerBottomSheet(
@@ -125,19 +133,11 @@ fun SleepTimerBottomSheet(
                 },
             )
 
-            val presets = listOf(
-                15 to R.string.sleep_timer_15m,
-                30 to R.string.sleep_timer_30m,
-                45 to R.string.sleep_timer_45m,
-                60 to R.string.sleep_timer_60m,
-                0 to R.string.sleep_timer_off,
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                presets.forEach { (minutes, labelRes) ->
+                SleepTimerPresets.forEach { (minutes, labelRes) ->
                     val isSelected = if (minutes == 0) !isActive else {
                         isActive && remainingSeconds != null &&
                             remainingSeconds in ((minutes - 1) * 60 + 1)..(minutes * 60)
@@ -208,7 +208,9 @@ fun StreamInfoBottomSheet(
         }
     }
 
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    val onAccentColor = remember(accentColor) {
+        if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

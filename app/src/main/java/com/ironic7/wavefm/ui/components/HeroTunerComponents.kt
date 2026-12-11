@@ -97,6 +97,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val HeroCardShape = RoundedCornerShape(24.dp)
+private val HeroFrequencyClipShape = RoundedCornerShape(18.dp)
+private val DialogInputShape = RoundedCornerShape(14.dp)
+private val JumpQuickPresets = listOf(92.7f, 93.5f, 94.3f, 98.3f, 103.5f)
+private val LightHeroCardBase = Color.White
 
 private class HeroCardGradientCache {
     private var cachedTop: Color = Color.Unspecified
@@ -139,57 +143,10 @@ fun HeroTunerCard(
     modifier: Modifier = Modifier,
     isActive: Boolean = true,
 ) {
-    val view = LocalView.current
-    val lightCardBase = Color.White
-    val targetCardTop = if (isDarkSurface) {
-        palette.cardTopColor
-    } else {
-        activeAccent.copy(alpha = 0.14f).compositeOver(lightCardBase)
-    }
-    val targetCardBottom = if (isDarkSurface) {
-        palette.cardBottomColor
-    } else {
-        activeAccent.copy(alpha = 0.04f).compositeOver(lightCardBase)
-    }
-
-    val animatedCardTopState = animateColorAsState(
-        targetValue = targetCardTop,
-        animationSpec = tween(350),
-        label = "heroCardTop",
-    )
-    val animatedCardBottomState = animateColorAsState(
-        targetValue = targetCardBottom,
-        animationSpec = tween(350),
-        label = "heroCardBottom",
-    )
-    val animatedAccentState = animateColorAsState(
-        targetValue = activeAccent,
-        animationSpec = tween(350),
-        label = "heroAccent",
-    )
-    val animatedAccent = animatedAccentState.value
-    val cardGradientCache = remember { HeroCardGradientCache() }
-
-    // Draw-phase-only concentric radio wave pulse (zero recompositions/frame; paused when tab is hidden)
-    val ringPulseState: State<Float> = if (isActive && (radio.isPlaying || radio.isBuffering)) {
-        val transition = rememberInfiniteTransition(label = "hero_rings")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "ringPulse",
-        )
-    } else {
-        remember { mutableFloatStateOf(0f) }
-    }
-
     val cardBorderColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.12f)
     } else {
-        animatedAccent.copy(alpha = 0.22f)
+        activeAccent.copy(alpha = 0.22f)
     }
     val frequencyTextColor = if (isDarkSurface) {
         Color.White
@@ -204,7 +161,7 @@ fun HeroTunerCard(
     val noticeBorderColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.14f)
     } else {
-        animatedAccent.copy(alpha = 0.24f)
+        activeAccent.copy(alpha = 0.24f)
     }
     val noticeTextColor = if (isDarkSurface) {
         Color.White.copy(alpha = 0.90f)
@@ -230,71 +187,6 @@ fun HeroTunerCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(HeroCardShape)
-            .drawWithCache {
-                // Pre-allocate static strokes & contrast scrim outside the 120fps draw loop (0 allocs/frame)
-                val anchorStroke = Stroke(width = 1.25.dp.toPx())
-                val ringStrokes = Array(12) { idx ->
-                    val phase = idx / 11f
-                    Stroke(width = (1.6f - 0.6f * phase).dp.toPx())
-                }
-                val scrimBottom = if (isDarkSurface) {
-                    Color.Black.copy(alpha = 0.28f)
-                } else {
-                    lightCardBase.copy(alpha = 0.35f)
-                }
-                val scrimTop = if (isDarkSurface) {
-                    Color.Black.copy(alpha = 0.12f)
-                } else {
-                    Color.Transparent
-                }
-                val scrimBrush = Brush.verticalGradient(
-                    0.0f to scrimTop,
-                    0.55f to Color.Transparent,
-                    1.0f to scrimBottom,
-                    startY = 0f,
-                    endY = size.height.coerceAtLeast(1f),
-                )
-                val center = Offset(size.width * 0.5f, size.height * 0.46f)
-                val minDim = size.minDimension
-                val baseRingAlpha = if (isDarkSurface) 0.16f else 0.18f
-                val anchorRingAlpha = if (isDarkSurface) 0.11f else 0.13f
-
-                onDrawBehind {
-                    // 1. Base ambient gradient (cached across steady playback frames)
-                    drawRect(
-                        brush = cardGradientCache.getBrush(
-                            topColor = animatedCardTopState.value,
-                            bottomColor = animatedCardBottomState.value,
-                            height = size.height,
-                        ),
-                    )
-                    // 2. Animated concentric radio wave rings (zero allocations per frame at 120fps)
-                    val accent = animatedAccentState.value
-                    val pulse = ringPulseState.value
-                    val ringCount = 3
-                    for (i in 0 until ringCount) {
-                        val phase = (pulse + i.toFloat() / ringCount) % 1f
-                        val radius = minDim * (0.24f + phase * 0.58f)
-                        val fadeAlpha = (1f - phase).coerceIn(0f, 1f)
-                        val strokeIdx = (phase * 11f).roundToInt().coerceIn(0, 11)
-                        drawCircle(
-                            color = accent.copy(alpha = baseRingAlpha * fadeAlpha),
-                            radius = radius,
-                            center = center,
-                            style = ringStrokes[strokeIdx],
-                        )
-                    }
-                    // Static anchor halo ring
-                    drawCircle(
-                        color = accent.copy(alpha = anchorRingAlpha),
-                        radius = minDim * 0.30f,
-                        center = center,
-                        style = anchorStroke,
-                    )
-                    // 3. Layered vertical contrast scrim so frequency text & badges stay razor-sharp
-                    drawRect(brush = scrimBrush)
-                }
-            }
             .border(
                 width = 1.dp,
                 color = cardBorderColor,
@@ -302,6 +194,14 @@ fun HeroTunerCard(
             )
             .testTag("hero_tuner_card"),
     ) {
+        // Isolated Draw-phase ambient gradient + concentric wave rings (0 recompositions of sibling text/badges)
+        HeroConcentricWaveBackdrop(
+            palette = palette,
+            activeAccent = activeAccent,
+            isDarkSurface = isDarkSurface,
+            isAnimating = isActive && (radio.isPlaying || radio.isBuffering),
+            modifier = Modifier.matchParentSize(),
+        )
 
         Column(
             modifier = Modifier
@@ -326,7 +226,7 @@ fun HeroTunerCard(
                     isAmStation = radio.isCurrentStationAm,
                     genre = radio.currentStation?.genre,
                     isPlaying = radio.isPlaying,
-                    accentColor = animatedAccent,
+                    accentColor = activeAccent,
                     isDarkSurface = isDarkSurface,
                 )
                 if (!showOfflineNotice) {
@@ -334,50 +234,24 @@ fun HeroTunerCard(
                         mode = radio.mode,
                         playbackState = radio.playbackState,
                         offlineReason = radio.offlineStatus.reason,
-                        accentColor = animatedAccent,
+                        accentColor = activeAccent,
                         isDarkSurface = isDarkSurface,
                     )
                 }
             }
 
-            // Centerpiece: crisp tabular frequency readout (tap to open jump-to-frequency dialog)
-            val jumpFreqCd = stringResource(R.string.cd_jump_frequency)
+            // Centerpiece: crisp tabular frequency readout (isolated so frequency scrubs skip badges/backdrop)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .semantics { contentDescription = jumpFreqCd }
-                        .clickable(
-                            role = Role.Button,
-                            onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onFrequencyClick()
-                            },
-                        )
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .testTag("frequency_readout"),
-                ) {
-                    Text(
-                        text = radio.formattedFrequency,
-                        style = FrequencyDisplayStyle.copy(fontSize = 68.sp, lineHeight = 72.sp),
-                        color = frequencyTextColor,
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (radio.isCurrentStationAm) R.string.unit_khz else R.string.unit_mhz
-                        ),
-                        style = FrequencyMonoLabelStyle.copy(fontSize = 15.sp),
-                        color = animatedAccent,
-                        modifier = Modifier.padding(bottom = 13.dp),
-                    )
-                }
+                HeroFrequencyReadout(
+                    formattedFrequency = radio.formattedFrequency,
+                    isAmStation = radio.isCurrentStationAm,
+                    frequencyTextColor = frequencyTextColor,
+                    accentColor = activeAccent,
+                    onFrequencyClick = onFrequencyClick,
+                )
 
                 // Inline contextual notice for Offline hardware / Online error
                 AnimatedVisibility(
@@ -423,7 +297,7 @@ fun HeroTunerCard(
                                     Text(
                                         text = stringResource(R.string.offline_switch_to_online),
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = animatedAccent,
+                                        color = activeAccent,
                                     )
                                 }
                             }
@@ -455,14 +329,14 @@ fun HeroTunerCard(
                                     Icon(
                                         imageVector = Icons.Filled.Refresh,
                                         contentDescription = null,
-                                        tint = animatedAccent,
+                                        tint = activeAccent,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = stringResource(R.string.error_retry),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = animatedAccent,
+                                        color = activeAccent,
                                     )
                                 }
                             }
@@ -475,13 +349,172 @@ fun HeroTunerCard(
             HeroWaveDialGraphic(
                 isPlaying = isActive && radio.isPlaying,
                 frequencyFraction = frequencyFraction,
-                accentColor = animatedAccent,
+                accentColor = activeAccent,
                 isDarkSurface = isDarkSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(34.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun HeroConcentricWaveBackdrop(
+    palette: GenrePalette,
+    activeAccent: Color,
+    isDarkSurface: Boolean,
+    isAnimating: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val targetCardTop = if (isDarkSurface) {
+        palette.cardTopColor
+    } else {
+        activeAccent.copy(alpha = 0.14f).compositeOver(LightHeroCardBase)
+    }
+    val targetCardBottom = if (isDarkSurface) {
+        palette.cardBottomColor
+    } else {
+        activeAccent.copy(alpha = 0.04f).compositeOver(LightHeroCardBase)
+    }
+
+    val animatedCardTopState = animateColorAsState(
+        targetValue = targetCardTop,
+        animationSpec = tween(350),
+        label = "heroCardTop",
+    )
+    val animatedCardBottomState = animateColorAsState(
+        targetValue = targetCardBottom,
+        animationSpec = tween(350),
+        label = "heroCardBottom",
+    )
+    val cardGradientCache = remember { HeroCardGradientCache() }
+
+    // Draw-phase-only concentric radio wave pulse (zero recompositions/frame; paused when off-tab or backgrounded)
+    val ringPulseState: State<Float> = if (isAnimating) {
+        val transition = rememberInfiniteTransition(label = "hero_rings")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "ringPulse",
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    Spacer(
+        modifier = modifier.drawWithCache {
+            // Pre-allocate static strokes & contrast scrim outside the 60–144Hz draw loop (0 allocs/frame)
+            val anchorStroke = Stroke(width = 1.25.dp.toPx())
+            val ringStrokes = Array(12) { idx ->
+                val phase = idx / 11f
+                Stroke(width = (1.6f - 0.6f * phase).dp.toPx())
+            }
+            val scrimBottom = if (isDarkSurface) {
+                Color.Black.copy(alpha = 0.28f)
+            } else {
+                LightHeroCardBase.copy(alpha = 0.35f)
+            }
+            val scrimTop = if (isDarkSurface) {
+                Color.Black.copy(alpha = 0.12f)
+            } else {
+                Color.Transparent
+            }
+            val scrimBrush = Brush.verticalGradient(
+                0.0f to scrimTop,
+                0.55f to Color.Transparent,
+                1.0f to scrimBottom,
+                startY = 0f,
+                endY = size.height.coerceAtLeast(1f),
+            )
+            val center = Offset(size.width * 0.5f, size.height * 0.46f)
+            val minDim = size.minDimension
+            val baseRingAlpha = if (isDarkSurface) 0.16f else 0.18f
+            val anchorRingAlpha = if (isDarkSurface) 0.11f else 0.13f
+
+            onDrawBehind {
+                // 1. Base ambient gradient (cached across steady playback frames)
+                drawRect(
+                    brush = cardGradientCache.getBrush(
+                        topColor = animatedCardTopState.value,
+                        bottomColor = animatedCardBottomState.value,
+                        height = size.height,
+                    ),
+                )
+                // 2. Animated concentric radio wave rings (zero allocations per frame)
+                val pulse = ringPulseState.value
+                val ringCount = 3
+                for (i in 0 until ringCount) {
+                    val phase = (pulse + i.toFloat() / ringCount) % 1f
+                    val radius = minDim * (0.24f + phase * 0.58f)
+                    val fadeAlpha = (1f - phase).coerceIn(0f, 1f)
+                    val strokeIdx = (phase * 11f).roundToInt().coerceIn(0, 11)
+                    drawCircle(
+                        color = activeAccent.copy(alpha = baseRingAlpha * fadeAlpha),
+                        radius = radius,
+                        center = center,
+                        style = ringStrokes[strokeIdx],
+                    )
+                }
+                // Static anchor halo ring
+                drawCircle(
+                    color = activeAccent.copy(alpha = anchorRingAlpha),
+                    radius = minDim * 0.30f,
+                    center = center,
+                    style = anchorStroke,
+                )
+                // 3. Layered vertical contrast scrim so frequency text & badges stay razor-sharp
+                drawRect(brush = scrimBrush)
+            }
+        },
+    )
+}
+
+@Composable
+private fun HeroFrequencyReadout(
+    formattedFrequency: String,
+    isAmStation: Boolean,
+    frequencyTextColor: Color,
+    accentColor: Color,
+    onFrequencyClick: () -> Unit,
+) {
+    val view = LocalView.current
+    val jumpFreqCd = stringResource(R.string.cd_jump_frequency)
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .clip(HeroFrequencyClipShape)
+            .semantics { contentDescription = jumpFreqCd }
+            .clickable(
+                role = Role.Button,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onFrequencyClick()
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .testTag("frequency_readout"),
+    ) {
+        Text(
+            text = formattedFrequency,
+            style = FrequencyDisplayStyle.copy(fontSize = 68.sp, lineHeight = 72.sp),
+            color = frequencyTextColor,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = stringResource(
+                if (isAmStation) R.string.unit_khz else R.string.unit_mhz
+            ),
+            style = FrequencyMonoLabelStyle.copy(fontSize = 15.sp),
+            color = accentColor,
+            modifier = Modifier.padding(bottom = 13.dp),
+        )
     }
 }
 
@@ -619,54 +652,60 @@ private fun HeroWaveDialGraphic(
         remember { mutableFloatStateOf(0f) }
     }
 
-    Canvas(modifier = modifier) {
-        val phase = phaseState.value
-        val barCount = 35
-        val invBarSpan = 1f / (barCount - 1)
-        val spacing = size.width * invBarSpan
-        val barWidth = 2.4.dp.toPx()
-        val halfBarWidth = barWidth * 0.5f
-        val needleWidth = barWidth * 1.45f
-        val minBarHeight = 4.dp.toPx()
-        val corner = CornerRadius(barWidth, barWidth)
-        val maxHeight = size.height
-        val needleIndex = (frequencyFraction * (barCount - 1)).roundToInt().coerceIn(0, barCount - 1)
+    // Pre-calculate static geometry in drawWithCache so 60–144Hz animation allocates zero objects per frame
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val barCount = 35
+            val invBarSpan = 1f / (barCount - 1)
+            val spacing = size.width * invBarSpan
+            val barWidth = 2.4.dp.toPx()
+            val halfBarWidth = barWidth * 0.5f
+            val needleWidth = barWidth * 1.45f
+            val minBarHeight = 4.dp.toPx()
+            val corner = CornerRadius(barWidth, barWidth)
+            val maxHeight = size.height
 
-        for (i in 0 until barCount) {
-            val x = i * spacing
-            val normalizedPos = i * invBarSpan
-            val distanceFromNeedle = abs(normalizedPos - frequencyFraction)
-            val focusWeight = (1f - (distanceFromNeedle * 3.2f)).coerceIn(0.22f, 1f)
+            onDrawBehind {
+                val phase = phaseState.value
+                val needleIndex = (frequencyFraction * (barCount - 1)).roundToInt().coerceIn(0, barCount - 1)
 
-            val barHeight = if (isPlaying) {
-                val wave = 0.5f + 0.5f * sin(phase + i * 0.55f)
-                val harmonic = 0.5f + 0.5f * sin(phase * 1.6f - i * 0.35f)
-                val level = 0.18f + 0.78f * (wave * 0.65f + harmonic * 0.35f) * focusWeight
-                (maxHeight * level).coerceAtLeast(minBarHeight)
-            } else {
-                val isMajor = i % 5 == 0
-                val baseH = if (isMajor) maxHeight * 0.46f else maxHeight * 0.24f
-                if (i == needleIndex) maxHeight * 0.72f else baseH
+                for (i in 0 until barCount) {
+                    val x = i * spacing
+                    val normalizedPos = i * invBarSpan
+                    val distanceFromNeedle = abs(normalizedPos - frequencyFraction)
+                    val focusWeight = (1f - (distanceFromNeedle * 3.2f)).coerceIn(0.22f, 1f)
+
+                    val barHeight = if (isPlaying) {
+                        val wave = 0.5f + 0.5f * sin(phase + i * 0.55f)
+                        val harmonic = 0.5f + 0.5f * sin(phase * 1.6f - i * 0.35f)
+                        val level = 0.18f + 0.78f * (wave * 0.65f + harmonic * 0.35f) * focusWeight
+                        (maxHeight * level).coerceAtLeast(minBarHeight)
+                    } else {
+                        val isMajor = i % 5 == 0
+                        val baseH = if (isMajor) maxHeight * 0.46f else maxHeight * 0.24f
+                        if (i == needleIndex) maxHeight * 0.72f else baseH
+                    }
+
+                    val isNeedle = i == needleIndex
+                    val color = when {
+                        isNeedle -> accentColor
+                        isPlaying -> neutralBarBase.copy(
+                            alpha = if (isDarkSurface) 0.22f + 0.48f * focusWeight else 0.18f + 0.38f * focusWeight,
+                        )
+                        else -> neutralBarBase.copy(alpha = if (i % 5 == 0) 0.38f else 0.18f)
+                    }
+
+                    val top = (maxHeight - barHeight) * 0.5f
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(x - halfBarWidth, top),
+                        size = Size(if (isNeedle) needleWidth else barWidth, barHeight),
+                        cornerRadius = corner,
+                    )
+                }
             }
-
-            val isNeedle = i == needleIndex
-            val color = when {
-                isNeedle -> accentColor
-                isPlaying -> neutralBarBase.copy(
-                    alpha = if (isDarkSurface) 0.22f + 0.48f * focusWeight else 0.18f + 0.38f * focusWeight,
-                )
-                else -> neutralBarBase.copy(alpha = if (i % 5 == 0) 0.38f else 0.18f)
-            }
-
-            val top = (maxHeight - barHeight) * 0.5f
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(x - halfBarWidth, top),
-                size = Size(if (isNeedle) needleWidth else barWidth, barHeight),
-                cornerRadius = corner,
-            )
-        }
-    }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -742,36 +781,42 @@ fun SleekFrequencySlider(
                 }
             },
             track = { sliderState ->
-                val fraction = ((sliderState.value - sliderState.valueRange.start) /
-                    (sliderState.valueRange.endInclusive - sliderState.valueRange.start))
-                    .coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(
+                    Spacer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp),
-                    ) {
-                        val trackHeight = 4.dp.toPx()
-                        val y = (size.height - trackHeight) / 2f
-                        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                        drawRoundRect(
-                            color = inactiveTrackColor,
-                            topLeft = Offset(0f, y),
-                            size = Size(size.width, trackHeight),
-                            cornerRadius = radius,
-                        )
-                        drawRoundRect(
-                            color = activeTrackColor,
-                            topLeft = Offset(0f, y),
-                            size = Size(size.width * fraction, trackHeight),
-                            cornerRadius = radius,
-                        )
-                    }
+                            .height(4.dp)
+                            .drawWithCache {
+                                val trackHeight = 4.dp.toPx()
+                                val y = (size.height - trackHeight) * 0.5f
+                                val radius = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
+                                val topLeft = Offset(0f, y)
+                                val fullSize = Size(size.width, trackHeight)
+                                val rangeSpan = (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
+                                    .coerceAtLeast(0.0001f)
+                                onDrawBehind {
+                                    val fraction = ((sliderState.value - sliderState.valueRange.start) / rangeSpan)
+                                        .coerceIn(0f, 1f)
+                                    drawRoundRect(
+                                        color = inactiveTrackColor,
+                                        topLeft = topLeft,
+                                        size = fullSize,
+                                        cornerRadius = radius,
+                                    )
+                                    drawRoundRect(
+                                        color = activeTrackColor,
+                                        topLeft = topLeft,
+                                        size = Size(size.width * fraction, trackHeight),
+                                        cornerRadius = radius,
+                                    )
+                                }
+                            },
+                    )
                 }
             },
             modifier = Modifier
@@ -902,34 +947,39 @@ fun InlineVolumeSlider(
                 }
             },
             track = { sliderState ->
-                val fraction = sliderState.value.coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(
+                    Spacer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp),
-                    ) {
-                        val trackHeight = 4.dp.toPx()
-                        val y = (size.height - trackHeight) / 2f
-                        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                        drawRoundRect(
-                            color = inactiveTrackColor,
-                            topLeft = Offset(0f, y),
-                            size = Size(size.width, trackHeight),
-                            cornerRadius = radius,
-                        )
-                        drawRoundRect(
-                            color = activeTrackColor,
-                            topLeft = Offset(0f, y),
-                            size = Size(size.width * fraction, trackHeight),
-                            cornerRadius = radius,
-                        )
-                    }
+                            .height(4.dp)
+                            .drawWithCache {
+                                val trackHeight = 4.dp.toPx()
+                                val y = (size.height - trackHeight) * 0.5f
+                                val radius = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
+                                val topLeft = Offset(0f, y)
+                                val fullSize = Size(size.width, trackHeight)
+                                onDrawBehind {
+                                    val fraction = sliderState.value.coerceIn(0f, 1f)
+                                    drawRoundRect(
+                                        color = inactiveTrackColor,
+                                        topLeft = topLeft,
+                                        size = fullSize,
+                                        cornerRadius = radius,
+                                    )
+                                    drawRoundRect(
+                                        color = activeTrackColor,
+                                        topLeft = topLeft,
+                                        size = Size(size.width * fraction, trackHeight),
+                                        cornerRadius = radius,
+                                    )
+                                }
+                            },
+                    )
                 }
             },
             modifier = Modifier
@@ -971,8 +1021,9 @@ fun JumpToFrequencyDialog(
     val isValid = parsedFreq != null &&
         parsedFreq in FmBandConfig.MIN_FREQ_MHZ..FmBandConfig.MAX_FREQ_MHZ
     val showError = inputText.isNotBlank() && !isValid
-    val onAccentColor = if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
-    val quickPresets = remember { listOf(92.7f, 93.5f, 94.3f, 98.3f, 103.5f) }
+    val onAccentColor = remember(accentColor) {
+        if (accentColor.luminance() > 0.42f) Color(0xFF101216) else Color.White
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1026,7 +1077,7 @@ fun JumpToFrequencyDialog(
                             }
                         },
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = DialogInputShape,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1044,7 +1095,7 @@ fun JumpToFrequencyDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    quickPresets.forEach { preset ->
+                    JumpQuickPresets.forEach { preset ->
                         val label = FmBandConfig.formatFrequency(preset)
                         val isSelected = parsedFreq != null && abs(parsedFreq - preset) < 0.05f
                         Surface(
